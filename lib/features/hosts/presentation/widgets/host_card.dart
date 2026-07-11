@@ -32,6 +32,7 @@ class HostCard extends StatelessWidget {
       SshAuthMethod.privateKey => Icons.vpn_key_outlined,
       SshAuthMethod.hardwareKey => Icons.usb_rounded,
       SshAuthMethod.external => Icons.link_rounded,
+      SshAuthMethod.openKeychain => Icons.security_rounded,
     };
 
     return Material(
@@ -226,6 +227,7 @@ class HostCard extends StatelessWidget {
           ? 'Hardware keys (${host.effectiveHardwareKeys.length})'
           : 'Hardware key',
     SshAuthMethod.external => 'External',
+    SshAuthMethod.openKeychain => 'OpenKeychain',
   };
 
   String _lastConnectedLabel(DateTime last) {
