@@ -1,4 +1,4 @@
-enum SshAuthMethod { password, privateKey, hardwareKey, external }
+enum SshAuthMethod { password, privateKey, hardwareKey, external, openKeychain }
 
 enum TmuxPrefixKey { controlB, controlA }
 
@@ -133,6 +133,9 @@ class SavedHost {
     this.passphrase = '',
     this.hardwareKeys = const [],
     this.externalAuthOfferKey = true,
+    this.openKeychainKeyId = '',
+    this.openKeychainKeyDescription = '',
+    this.openKeychainSshPublicKey = '',
     this.forwardAgent = false,
     this.tags = const [],
     this.connectionTimeoutSeconds = 12,
@@ -171,6 +174,9 @@ class SavedHost {
   final String passphrase;
   final List<HardwareKeyEntry> hardwareKeys;
   final bool externalAuthOfferKey;
+  final String openKeychainKeyId;
+  final String openKeychainKeyDescription;
+  final String openKeychainSshPublicKey;
   final bool forwardAgent;
   final List<String> tags;
   final int connectionTimeoutSeconds;
@@ -201,6 +207,9 @@ class SavedHost {
               ? hardwareKeys.every((key) => key.isValid)
               : privateKey.trim().isNotEmpty,
         SshAuthMethod.external => true,
+        SshAuthMethod.openKeychain =>
+          openKeychainKeyId.isNotEmpty &&
+              openKeychainSshPublicKey.trim().isNotEmpty,
       };
 
   /// Hardware-key stubs to authenticate with, tolerating hosts created
@@ -242,6 +251,9 @@ class SavedHost {
     String? passphrase,
     List<HardwareKeyEntry>? hardwareKeys,
     bool? externalAuthOfferKey,
+    String? openKeychainKeyId,
+    String? openKeychainKeyDescription,
+    String? openKeychainSshPublicKey,
     bool? forwardAgent,
     List<String>? tags,
     int? connectionTimeoutSeconds,
@@ -269,6 +281,11 @@ class SavedHost {
       passphrase: passphrase ?? this.passphrase,
       hardwareKeys: hardwareKeys ?? this.hardwareKeys,
       externalAuthOfferKey: externalAuthOfferKey ?? this.externalAuthOfferKey,
+      openKeychainKeyId: openKeychainKeyId ?? this.openKeychainKeyId,
+      openKeychainKeyDescription:
+          openKeychainKeyDescription ?? this.openKeychainKeyDescription,
+      openKeychainSshPublicKey:
+          openKeychainSshPublicKey ?? this.openKeychainSshPublicKey,
       forwardAgent: forwardAgent ?? this.forwardAgent,
       tags: tags ?? this.tags,
       connectionTimeoutSeconds:
@@ -309,6 +326,9 @@ class SavedHost {
           : passphrase,
       'hardwareKeys': [for (final key in effectiveKeys) key.toJson()],
       'externalAuthOfferKey': externalAuthOfferKey,
+      'openKeychainKeyId': openKeychainKeyId,
+      'openKeychainKeyDescription': openKeychainKeyDescription,
+      'openKeychainSshPublicKey': openKeychainSshPublicKey,
       'forwardAgent': forwardAgent,
       'tags': tags,
       'connectionTimeoutSeconds': connectionTimeoutSeconds,
@@ -350,6 +370,11 @@ class SavedHost {
       passphrase: json['passphrase'] as String? ?? '',
       hardwareKeys: _parseHardwareKeys(json),
       externalAuthOfferKey: json['externalAuthOfferKey'] as bool? ?? true,
+      openKeychainKeyId: json['openKeychainKeyId'] as String? ?? '',
+      openKeychainKeyDescription:
+          json['openKeychainKeyDescription'] as String? ?? '',
+      openKeychainSshPublicKey:
+          json['openKeychainSshPublicKey'] as String? ?? '',
       forwardAgent: json['forwardAgent'] as bool? ?? false,
       tags: tags,
       connectionTimeoutSeconds: json['connectionTimeoutSeconds'] as int? ?? 12,

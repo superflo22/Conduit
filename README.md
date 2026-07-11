@@ -52,14 +52,18 @@ Dart implementation of the protocol, and the terminal is
 - Per-host tmux integration with auto attach/create, start directories, prefix
   key selection, action shortcuts, and scrollback mode.
 - SFTP browser for navigating, downloading, uploading, renaming, and deleting files.
-- OpenSSH private key, password, hardware security key, and external
-  (server-driven) authentication.
+- Password, normal OpenSSH private key, OpenSSH FIDO security-key stub,
+  Android OpenKeychain/OpenPGP smartcard, and external (server-driven)
+  authentication.
 - Import private keys from a file or generate an `ed25519` key on device, with
   optional passphrase encryption and one-tap public-key copy and export.
-- OpenSSH FIDO security-key auth for `ed25519-sk` and `ecdsa-sk` credentials,
-  tested with YubiKey and designed for CTAP-compatible keys.
-- Android hardware-key auth over USB or NFC; iOS hardware-key auth over NFC.
-  Register multiple hardware keys per host and Conduit tries each until one matches.
+- OpenSSH FIDO security-key auth for `ed25519-sk` and `ecdsa-sk` stub
+  credentials, tested with YubiKey and designed for CTAP-compatible keys over
+  USB or NFC.
+- Android-only OpenKeychain/OpenPGP smartcard SSH auth for OpenPGP/YubiKey keys
+  managed by OpenKeychain.
+- Register multiple FIDO hardware keys per host and Conduit tries each until one
+  matches.
 - Optional per-host SSH agent forwarding for private-key and hardware-key auth,
   so a remote host can use your key to reach further hosts; forwarded hardware
   keys still require a touch for every onward signature.
@@ -77,6 +81,35 @@ Dart implementation of the protocol, and the terminal is
   `/mnt/android`; the Google Play build omits the restricted all-files
   permission.
 - Local-first storage: no account, no cloud sync, no subscription.
+
+## Nix Development Shell
+
+Use the flake dev shell for local Flutter and Android tooling:
+
+```sh
+nix develop
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug --flavor full
+adb devices -l
+```
+
+The flake provides Flutter 3.44.1 with its bundled Dart SDK, JDK 17,
+Gradle 8.14.3, Android SDK, NDK, platform-tools, `adb`, Docker CLI, and
+native helpers for `tools/build-local-shell-binaries.sh`.
+
+`android/local.properties` may be generated on your machine so Flutter and
+Gradle can find the SDK. Keep it local and don't commit it.
+
+Normal `flutter pub get`, `flutter analyze`, and `flutter test` runs don't
+need a Docker daemon. Start the Docker service only when running
+`tools/build-local-shell-binaries.sh`, which builds the native local shell
+binaries.
+
+Real Android QA still needs a connected Android device or emulator. The flake
+doesn't provide hardware, physical devices, signing keys, signing secrets, or
+OpenKeychain app state.
 
 ## Acknowledgements
 

@@ -12,6 +12,7 @@ import 'package:conduit/features/hosts/presentation/public_key_sheet.dart';
 import 'package:conduit/features/hosts/presentation/widgets/hardware_key_list.dart';
 import 'package:conduit/features/hosts/presentation/widgets/host_form_chrome.dart';
 import 'package:conduit/features/hosts/presentation/widgets/host_form_sections.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,12 +23,15 @@ class HostFormPage extends StatefulWidget {
     this.host,
     this.themeController,
     this.keyService = const Dartssh2SshKeyService(),
+    this.openKeychainSshAuthService =
+        const MethodChannelOpenKeychainSshAuthService(),
     super.key,
   });
 
   final SavedHost? host;
   final ThemeController? themeController;
   final SshKeyService keyService;
+  final OpenKeychainSshAuthService openKeychainSshAuthService;
 
   @override
   State<HostFormPage> createState() => _HostFormPageState();
@@ -64,6 +68,12 @@ class _HostFormPageState extends State<HostFormPage> {
   List<HardwareKeyEntry> _hardwareKeys = const [];
   final _hardwareKeyInspections = <String, SshKeyInspection>{};
   String? _hardwareKeysError;
+  String _openKeychainKeyId = '';
+  String _openKeychainKeyDescription = '';
+  String _openKeychainSshPublicKey = '';
+  bool _openKeychainAvailable = false;
+  bool _openKeychainLoading = true;
+  String? _openKeychainError;
   SshKeyInspection? _keyInspection;
   Timer? _verifyTimer;
   int _verifyToken = 0;
@@ -74,7 +84,12 @@ class _HostFormPageState extends State<HostFormPage> {
 
   bool get _usesKeyAuth =>
       _authMethod == SshAuthMethod.privateKey ||
-      _authMethod == SshAuthMethod.hardwareKey;
+      _authMethod == SshAuthMethod.hardwareKey ||
+      _authMethod == SshAuthMethod.openKeychain;
+
+  bool get _hasUsableOpenKeychainKey =>
+      _openKeychainKeyId.trim().isNotEmpty &&
+      _openKeychainSshPublicKey.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -106,6 +121,9 @@ class _HostFormPageState extends State<HostFormPage> {
       _moshPortsController.text = host.moshPorts;
       _predictiveEchoEnabled = host.predictiveEchoEnabled;
       _externalAuthOfferKey = host.externalAuthOfferKey;
+      _openKeychainKeyId = host.openKeychainKeyId;
+      _openKeychainKeyDescription = host.openKeychainKeyDescription;
+      _openKeychainSshPublicKey = host.openKeychainSshPublicKey;
       _forwardAgent = host.forwardAgent;
       _startTmuxOnConnect = host.startTmuxOnConnect;
       _tmuxPrefixKey = host.tmuxPrefixKey;
@@ -116,6 +134,44 @@ class _HostFormPageState extends State<HostFormPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _recomputeKeyInspection();
     });
+    unawaited(_refreshOpenKeychainAvailability());
+  }
+
+  Future<void> _refreshOpenKeychainAvailability() async {
+    setState(() {
+      _openKeychainLoading = true;
+      _openKeychainError = null;
+    });
+    try {
+      final available = await widget.openKeychainSshAuthService.isAvailable();
+      if (!mounted) return;
+      setState(() {
+        _openKeychainAvailable = available;
+        _openKeychainLoading = false;
+        if (!available) {
+          _openKeychainError = describeOpenKeychainSshAuthException(
+            const OpenKeychainSshAuthException(
+              code: OpenKeychainSshAuthException.unavailableCode,
+              message: 'OpenKeychain is not available.',
+            ),
+          );
+        }
+      });
+    } on OpenKeychainSshAuthException catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        _openKeychainAvailable = false;
+        _openKeychainLoading = false;
+        _openKeychainError = _messageForOpenKeychainException(exception);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _openKeychainAvailable = false;
+        _openKeychainLoading = false;
+        _openKeychainError = 'Could not check OpenKeychain availability.';
+      });
+    }
   }
 
   SshKeyInspection? _cheapPreview() {
@@ -255,6 +311,11 @@ class _HostFormPageState extends State<HostFormPage> {
               hardwareKeys: _hardwareKeys,
               hardwareKeyInspections: _hardwareKeyInspections,
               hardwareKeysError: _hardwareKeysError,
+              openKeychainKeyDescription: _openKeychainKeyDescription,
+              openKeychainSshPublicKey: _openKeychainSshPublicKey,
+              openKeychainAvailable: _openKeychainAvailable,
+              openKeychainLoading: _openKeychainLoading,
+              openKeychainError: _openKeychainError,
               requiredValidator: _required,
               keyMaterialValidator: _validateKeyMaterial,
               onAuthMethodChanged: _changeAuthMethod,
@@ -270,6 +331,8 @@ class _HostFormPageState extends State<HostFormPage> {
               onRenameHardwareKey: _renameHardwareKey,
               onRemoveHardwareKey: _removeHardwareKey,
               onViewHardwareKeyPublicKey: _viewHardwareKeyPublicKey,
+              onSelectOpenKeychainKey: _selectOpenKeychainKey,
+              onClearOpenKeychainKey: _clearOpenKeychainKey,
               onForwardAgentChanged: (value) =>
                   setState(() => _forwardAgent = value),
               onExternalAuthOfferKeyChanged: (value) =>
@@ -552,6 +615,51 @@ class _HostFormPageState extends State<HostFormPage> {
     );
   }
 
+  Future<void> _selectOpenKeychainKey() async {
+    setState(() {
+      _openKeychainLoading = true;
+      _openKeychainError = null;
+    });
+    try {
+      final selection = await widget.openKeychainSshAuthService.selectKey();
+      final sshPublicKey = await widget.openKeychainSshAuthService
+          .getSshPublicKey(selection.keyId);
+      if (!mounted) return;
+      setState(() {
+        _openKeychainAvailable = true;
+        _openKeychainLoading = false;
+        _openKeychainKeyId = selection.keyId;
+        _openKeychainKeyDescription = selection.description;
+        _openKeychainSshPublicKey = sshPublicKey;
+      });
+    } on OpenKeychainSshAuthException catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        _openKeychainAvailable = !exception.isUnavailable;
+        _openKeychainLoading = false;
+        _openKeychainError = _messageForOpenKeychainException(exception);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _openKeychainLoading = false;
+        _openKeychainError = 'Could not select an OpenKeychain key.';
+      });
+    }
+  }
+
+  void _clearOpenKeychainKey() {
+    setState(() {
+      _openKeychainKeyId = '';
+      _openKeychainKeyDescription = '';
+      _openKeychainSshPublicKey = '';
+      _openKeychainError = null;
+    });
+  }
+
+  String _messageForOpenKeychainException(OpenKeychainSshAuthException error) =>
+      describeOpenKeychainSshAuthException(error);
+
   void _viewPublicKey() {
     final details = _keyInspection?.details;
     if (details == null) return;
@@ -660,6 +768,21 @@ class _HostFormPageState extends State<HostFormPage> {
       return;
     }
 
+    if (_authMethod == SshAuthMethod.openKeychain &&
+        !_hasUsableOpenKeychainKey) {
+      setState(() {
+        _openKeychainError = _openKeychainAvailable
+            ? 'Select an OpenKeychain key before saving this host.'
+            : describeOpenKeychainSshAuthException(
+                const OpenKeychainSshAuthException(
+                  code: OpenKeychainSshAuthException.unavailableCode,
+                  message: 'OpenKeychain is not available.',
+                ),
+              );
+      });
+      return;
+    }
+
     if (_tagController.text.trim().isNotEmpty) {
       _addTag(_tagController.text);
     }
@@ -685,6 +808,15 @@ class _HostFormPageState extends State<HostFormPage> {
           ? List<HardwareKeyEntry>.unmodifiable(_hardwareKeys)
           : const [],
       externalAuthOfferKey: _externalAuthOfferKey,
+      openKeychainKeyId: _authMethod == SshAuthMethod.openKeychain
+          ? _openKeychainKeyId
+          : '',
+      openKeychainKeyDescription: _authMethod == SshAuthMethod.openKeychain
+          ? _openKeychainKeyDescription
+          : '',
+      openKeychainSshPublicKey: _authMethod == SshAuthMethod.openKeychain
+          ? _openKeychainSshPublicKey
+          : '',
       forwardAgent: _usesKeyAuth && _forwardAgent,
       tags: _tags,
       connectionTimeoutSeconds: int.parse(_timeoutController.text),

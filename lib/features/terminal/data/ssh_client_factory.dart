@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:conduit/core/app_failure.dart';
 import 'package:conduit/features/hosts/domain/saved_host.dart';
 import 'package:conduit/features/terminal/data/fido_hardware_key_ctap_device.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:conduit/features/terminal/data/openssh_security_key_signer.dart';
 import 'package:conduit/features/terminal/data/tcp_ssh_socket.dart';
 import 'package:conduit/features/terminal/domain/host_key_verifier.dart';
@@ -19,6 +20,7 @@ class SshClientFactory {
   SshClientFactory(
     this._hostKeyVerifier, {
     OpenSshSecurityKeySigner? securityKeySigner,
+    OpenKeychainSshAuthService? openKeychainSshAuthService,
     SshKeyPairParser? keyPairParser,
   }) : _securityKeySigner =
            securityKeySigner ??
@@ -27,12 +29,16 @@ class SshClientFactory {
              closeDevice: FidoHardwareKeyCtapDevice.close,
              onStatus: SecurityKeyInteraction.instance.announce,
              onPinRequest: SecurityKeyInteraction.instance.requestPin,
-             onKeySelect: SecurityKeyInteraction.instance.requestKeySelection,
-           ),
+              onKeySelect: SecurityKeyInteraction.instance.requestKeySelection,
+            ),
+       _openKeychainSshAuthService =
+           openKeychainSshAuthService ??
+           const MethodChannelOpenKeychainSshAuthService(),
        _keyPairParser = keyPairParser ?? SSHKeyPair.fromPem;
 
   final HostKeyVerifier _hostKeyVerifier;
   final OpenSshSecurityKeySigner _securityKeySigner;
+  final OpenKeychainSshAuthService _openKeychainSshAuthService;
   final SshKeyPairParser _keyPairParser;
   SSHKeyPair? _externalAuthIdentity;
 
@@ -68,6 +74,9 @@ class SshClientFactory {
   }
 
   List<SSHKeyPair>? _identitiesFor(SavedHost host) {
+    if (host.authMethod == SshAuthMethod.openKeychain) {
+      return _openKeychainIdentitiesFor(host);
+    }
     if (host.authMethod == SshAuthMethod.external &&
         host.externalAuthOfferKey) {
       return [_externalAuthIdentity ??= _generateExternalAuthIdentity()];
@@ -135,6 +144,83 @@ class SshClientFactory {
     return _securityKeySigner.attach(keyPairs, labels: labels);
   }
 
+  List<SSHKeyPair> _openKeychainIdentitiesFor(SavedHost host) {
+    final keyId = host.openKeychainKeyId.trim();
+    final publicKeyText = host.openKeychainSshPublicKey.trim();
+    if (keyId.isEmpty || publicKeyText.isEmpty) {
+      throw const AppFailure('OpenKeychain SSH key metadata is incomplete.');
+    }
+
+    try {
+      final parsedKey = _parseOpenKeychainPublicKey(publicKeyText);
+      return [
+        SSHCallbackKeyPair(
+          name: parsedKey.algorithm,
+          type: parsedKey.algorithm,
+          publicKey: _RawSshHostKey(parsedKey.blob),
+          signer: (data) async {
+            try {
+              final signature = await _openKeychainSshAuthService.sign(
+                keyId: keyId,
+                challenge: data,
+                hashAlgorithm: _openKeychainHashAlgorithmFor(
+                  parsedKey.algorithm,
+                ),
+              );
+              return _RawSshSignature(signature);
+            } on OpenKeychainSshAuthException catch (error) {
+              throw AppFailure(
+                describeOpenKeychainSshAuthException(error),
+                error,
+              );
+            } catch (error) {
+              throw AppFailure(
+                'OpenKeychain SSH authentication failed.',
+                error,
+              );
+            }
+          },
+        ),
+      ];
+    } on AppFailure {
+      rethrow;
+    } catch (error) {
+      throw AppFailure('OpenKeychain SSH public key could not be loaded.', error);
+    }
+  }
+
+  _ParsedOpenKeychainPublicKey _parseOpenKeychainPublicKey(String text) {
+    final fields = text.split(RegExp(r'\s+'));
+    if (fields.length < 2 || fields[0].isEmpty || fields[1].isEmpty) {
+      throw const AppFailure('OpenKeychain SSH public key is malformed.');
+    }
+    final algorithm = fields[0];
+    final blob = Uint8List.fromList(base64Decode(fields[1]));
+    final blobType = SSHHostKey.getType(blob);
+    if (blobType != algorithm) {
+      throw AppFailure(
+        'OpenKeychain SSH public key type mismatch: expected $algorithm but got $blobType.',
+      );
+    }
+    _openKeychainHashAlgorithmFor(algorithm);
+    return _ParsedOpenKeychainPublicKey(algorithm: algorithm, blob: blob);
+  }
+
+  int _openKeychainHashAlgorithmFor(String algorithm) {
+    return switch (algorithm) {
+      'ecdsa-sha2-nistp256' => OpenKeychainSshHashAlgorithm.sha256,
+      'ecdsa-sha2-nistp384' => OpenKeychainSshHashAlgorithm.sha384,
+      'ecdsa-sha2-nistp521' => OpenKeychainSshHashAlgorithm.sha512,
+      // OpenKeychain ignores the hash for EdDSA; sha512 matches Ed25519 size.
+      'ssh-ed25519' => OpenKeychainSshHashAlgorithm.sha512,
+      'ssh-rsa' || 'rsa-sha2-256' || 'rsa-sha2-512' =>
+        OpenKeychainSshHashAlgorithm.sha256,
+      _ => throw AppFailure(
+        'OpenKeychain SSH key type "$algorithm" is not supported.',
+      ),
+    };
+  }
+
   @visibleForTesting
   List<SSHKeyPair>? identitiesForTesting(SavedHost host) =>
       _identitiesFor(host);
@@ -144,6 +230,7 @@ class SshClientFactory {
     List<SSHKeyPair>? identities,
   ) {
     if (host.authMethod == SshAuthMethod.external ||
+        host.authMethod == SshAuthMethod.openKeychain ||
         !host.forwardAgent ||
         identities == null ||
         identities.isEmpty) {
@@ -210,4 +297,32 @@ class SshClientFactory {
     final parts = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0'));
     return 'MD5:${parts.join(':')}';
   }
+}
+
+final class _ParsedOpenKeychainPublicKey {
+  const _ParsedOpenKeychainPublicKey({
+    required this.algorithm,
+    required this.blob,
+  });
+
+  final String algorithm;
+  final Uint8List blob;
+}
+
+final class _RawSshHostKey implements SSHHostKey {
+  const _RawSshHostKey(this._encoded);
+
+  final Uint8List _encoded;
+
+  @override
+  Uint8List encode() => _encoded;
+}
+
+final class _RawSshSignature implements SSHSignature {
+  const _RawSshSignature(this._encoded);
+
+  final Uint8List _encoded;
+
+  @override
+  Uint8List encode() => _encoded;
 }

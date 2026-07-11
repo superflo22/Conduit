@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cbor/cbor.dart';
 import 'package:conduit/core/app_failure.dart';
 import 'package:conduit/core/theme/app_palette.dart';
 import 'package:conduit/core/theme/terminal_appearance.dart';
 import 'package:conduit/features/hosts/domain/saved_host.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:conduit/features/terminal/data/openssh_security_key_signer.dart';
 import 'package:conduit/features/terminal/data/secure_host_key_verifier.dart';
 import 'package:conduit/features/terminal/data/ssh_client_factory.dart';
@@ -21,7 +23,8 @@ import 'package:conduit_vt/conduit_vt.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fido2/fido2_client.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1245,6 +1248,22 @@ void main() {
         'The NFC prompt timed out before a security key was read.',
       );
     });
+
+    test('describes OpenKeychain cancellation through AppFailure cause', () {
+      expect(
+        describeSshConnectionError(
+          const AppFailure(
+            'OpenKeychain SSH authentication failed.',
+            OpenKeychainSshAuthException(
+              code: OpenKeychainSshAuthException.cancelledCode,
+              message: 'PlatformException(cancelled, User cancelled, null, '
+                  'null)',
+            ),
+          ),
+        ),
+        'OpenKeychain SSH authentication was cancelled.',
+      );
+    });
   });
 
   group('SshClientFactory host key fingerprints', () {
@@ -1482,6 +1501,133 @@ void main() {
     });
   });
 
+  group('SshClientFactory openkeychain', () {
+    test('builds one callback identity from the cached public key blob', () {
+      final service = FakeOpenKeychainSshAuthService();
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+
+      final identities = factory.identitiesForTesting(_openKeychainHost());
+
+      expect(identities, hasLength(1));
+      final identity = identities!.single;
+      expect(identity, isA<SSHCallbackKeyPair>());
+      expect(
+        identity.toPublicKey().encode(),
+        orderedEquals(_decodeOpenKeychainPublicKeyFixture()),
+      );
+      expect(SSHHostKey.getType(identity.toPublicKey().encode()), _keyType);
+    });
+
+    test('signer sends exact challenge, key id, and hash algorithm', () async {
+      final signature = _sshSignatureBlob(
+        _keyType,
+        Uint8List.fromList(<int>[9, 8, 7]),
+      );
+      final service = FakeOpenKeychainSshAuthService(signature: signature);
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+      final challenge = Uint8List.fromList(<int>[0, 1, 2, 250, 255]);
+
+      final identity = factory.identitiesForTesting(_openKeychainHost())!.single;
+      final signed = await identity.signAsync(challenge);
+
+      expect(service.lastSignedKeyId, 'openpgp-key-id');
+      expect(service.lastChallenge, orderedEquals(challenge));
+      expect(service.lastHashAlgorithm, OpenKeychainSshHashAlgorithm.sha384);
+      expect(signed.encode(), orderedEquals(signature));
+    });
+
+    test('fails when key id or public key metadata is missing', () {
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: FakeOpenKeychainSshAuthService(),
+      );
+
+      expect(
+        () => factory.identitiesForTesting(
+          _openKeychainHost(keyId: ''),
+        ),
+        throwsA(isA<AppFailure>()),
+      );
+      expect(
+        () => factory.identitiesForTesting(
+          _openKeychainHost(publicKey: ''),
+        ),
+        throwsA(isA<AppFailure>()),
+      );
+    });
+
+    test('fails when the cached public key is malformed', () {
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: FakeOpenKeychainSshAuthService(),
+      );
+
+      expect(
+        () => factory.identitiesForTesting(
+          _openKeychainHost(publicKey: 'ssh-ed25519 not-base64'),
+        ),
+        throwsA(isA<AppFailure>()),
+      );
+    });
+
+    test('signing cancellation fails without external auth fallback', () async {
+      final service = FakeOpenKeychainSshAuthService(
+        failure: const OpenKeychainSshAuthException(
+          code: OpenKeychainSshAuthException.cancelledCode,
+          message: 'cancelled',
+        ),
+      );
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+      final identity = factory.identitiesForTesting(_openKeychainHost())!.single;
+
+      await expectLater(
+        identity.signAsync(Uint8List.fromList(<int>[1, 2, 3])),
+        throwsA(
+          isA<AppFailure>().having(
+            (failure) => failure.message,
+            'message',
+            'OpenKeychain SSH authentication was cancelled.',
+          ),
+        ),
+      );
+    });
+
+    test('deleted selected key fails without external auth fallback', () async {
+      final service = FakeOpenKeychainSshAuthService(
+        signFailure: const OpenKeychainSshAuthException(
+          code: OpenKeychainSshAuthException.openKeychainErrorCode,
+          message: 'No such key',
+        ),
+      );
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+      final identity = factory.identitiesForTesting(_openKeychainHost())!.single;
+
+      await expectLater(
+        identity.signAsync(Uint8List.fromList(<int>[4, 5, 6])),
+        throwsA(
+          isA<AppFailure>().having(
+            (failure) => failure.message,
+            'message',
+            'OpenKeychain could not complete SSH authentication. Open '
+                'OpenKeychain, check the selected key, and try again.',
+          ),
+        ),
+      );
+    });
+  });
+
   group('SshClientFactory agent forwarding', () {
     SshClientFactory privateKeyFactory() => SshClientFactory(
       NoopVerifier(),
@@ -1579,6 +1725,20 @@ void main() {
           ),
         ),
         isA<SSHKeyPairAgent>(),
+      );
+    });
+
+    test('no handler for openkeychain auth', () {
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: FakeOpenKeychainSshAuthService(),
+      );
+      expect(factory.identitiesForTesting(_openKeychainHost()), hasLength(1));
+      expect(
+        factory.agentHandlerForTesting(
+          _openKeychainHost().copyWith(forwardAgent: true),
+        ),
+        isNull,
       );
     });
   });
@@ -1803,6 +1963,47 @@ void main() {
       },
     );
   });
+}
+
+const _keyType = 'ecdsa-sha2-nistp384';
+const _openSshPublicKeyFixture =
+    'ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYA== openpgp:0x0D1369B6';
+
+SavedHost _openKeychainHost({String? keyId, String? publicKey}) {
+  return SavedHost(
+    id: 'id',
+    name: 'Host',
+    host: 'example.com',
+    port: 22,
+    username: 'root',
+    authMethod: SshAuthMethod.openKeychain,
+    openKeychainKeyId: keyId ?? 'openpgp-key-id',
+    openKeychainSshPublicKey: publicKey ?? _openSshPublicKeyFixture,
+  );
+}
+
+Uint8List _decodeOpenKeychainPublicKeyFixture() {
+  final fields = _openSshPublicKeyFixture.split(RegExp(r'\s+'));
+  return base64Decode(fields[1]);
+}
+
+Uint8List _sshSignatureBlob(String type, Uint8List signature) {
+  final builder = BytesBuilder(copy: false)
+    ..add(_sshUtf8(type))
+    ..add(_sshBytes(signature));
+
+  return builder.takeBytes();
+}
+
+Uint8List _sshUtf8(String value) => _sshBytes(utf8.encode(value));
+
+Uint8List _sshBytes(List<int> bytes) {
+  final length = ByteData(4)..setUint32(0, bytes.length);
+  final builder = BytesBuilder(copy: false)
+    ..add(length.buffer.asUint8List())
+    ..add(bytes);
+
+  return builder.takeBytes();
 }
 
 class _RecordingTerminalSessionController extends TerminalSessionController {

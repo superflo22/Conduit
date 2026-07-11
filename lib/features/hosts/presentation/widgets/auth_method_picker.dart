@@ -16,6 +16,9 @@ class AuthMethodPicker extends StatelessWidget {
     return Column(
       spacing: 8,
       children: [
+        // Keep auth choices distinct: normal private keys, OpenSSH FIDO
+        // security-key stubs, and Android-only OpenKeychain OpenPGP/YubiKey
+        // SSH keys are separate flows.
         _AuthMethodTile(
           value: SshAuthMethod.password,
           groupValue: value,
@@ -37,7 +40,16 @@ class AuthMethodPicker extends StatelessWidget {
           groupValue: value,
           icon: Icons.usb_rounded,
           title: 'Hardware key',
-          subtitle: 'Use one or more security keys over USB or NFC.',
+          subtitle: 'Use OpenSSH FIDO security-key stubs over USB or NFC.',
+          onChanged: onChanged,
+        ),
+        _AuthMethodTile(
+          value: SshAuthMethod.openKeychain,
+          groupValue: value,
+          icon: Icons.security_rounded,
+          title: 'OpenKeychain (YubiKey/OpenPGP)',
+          subtitle:
+              'Use Android-only OpenKeychain for OpenPGP/YubiKey SSH keys.',
           onChanged: onChanged,
         ),
         _AuthMethodTile(
@@ -164,6 +176,7 @@ class AuthExplainer extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final hardwareKey = method == SshAuthMethod.hardwareKey;
+    final openKeychain = method == SshAuthMethod.openKeychain;
     final external = method == SshAuthMethod.external;
     return Container(
       padding: const EdgeInsets.all(12),
@@ -181,6 +194,8 @@ class AuthExplainer extends StatelessWidget {
           Icon(
             external
                 ? Icons.link_rounded
+                : openKeychain
+                ? Icons.security_rounded
                 : hardwareKey
                 ? Icons.usb_rounded
                 : Icons.vpn_key_outlined,
@@ -194,6 +209,9 @@ class AuthExplainer extends StatelessWidget {
                   ? 'Add the OpenSSH *_sk key stub for each security key you '
                         'own. When you connect, Conduit asks whichever key '
                         'you present to sign over USB or NFC.'
+                  : openKeychain
+                  ? 'Use Android-only OpenKeychain to sign SSH challenges '
+                        'with an OpenPGP key, including YubiKey-backed keys.'
                   : external
                   ? 'Use this when authentication is handled outside Conduit, '
                         'without storing a password or private key in the app.'

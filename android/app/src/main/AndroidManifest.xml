@@ -45,6 +45,10 @@
             android:foregroundServiceType="dataSync" />
     </application>
     <queries>
+        <package android:name="org.sufficientlysecure.keychain" />
+        <intent>
+            <action android:name="org.openintents.ssh.authentication.ISshAuthenticationService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

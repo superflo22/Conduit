@@ -103,6 +103,11 @@ class HostAuthenticationSection extends StatelessWidget {
     required this.hardwareKeys,
     required this.hardwareKeyInspections,
     required this.hardwareKeysError,
+    required this.openKeychainKeyDescription,
+    required this.openKeychainSshPublicKey,
+    required this.openKeychainAvailable,
+    required this.openKeychainLoading,
+    required this.openKeychainError,
     required this.requiredValidator,
     required this.keyMaterialValidator,
     required this.onAuthMethodChanged,
@@ -116,6 +121,8 @@ class HostAuthenticationSection extends StatelessWidget {
     required this.onRenameHardwareKey,
     required this.onRemoveHardwareKey,
     required this.onViewHardwareKeyPublicKey,
+    required this.onSelectOpenKeychainKey,
+    required this.onClearOpenKeychainKey,
     required this.onForwardAgentChanged,
     required this.onExternalAuthOfferKeyChanged,
     super.key,
@@ -133,6 +140,11 @@ class HostAuthenticationSection extends StatelessWidget {
   final List<HardwareKeyEntry> hardwareKeys;
   final Map<String, SshKeyInspection> hardwareKeyInspections;
   final String? hardwareKeysError;
+  final String openKeychainKeyDescription;
+  final String openKeychainSshPublicKey;
+  final bool openKeychainAvailable;
+  final bool openKeychainLoading;
+  final String? openKeychainError;
   final FormFieldValidator<String> requiredValidator;
   final FormFieldValidator<String> keyMaterialValidator;
   final ValueChanged<SshAuthMethod> onAuthMethodChanged;
@@ -146,6 +158,8 @@ class HostAuthenticationSection extends StatelessWidget {
   final ValueChanged<HardwareKeyEntry> onRenameHardwareKey;
   final ValueChanged<HardwareKeyEntry> onRemoveHardwareKey;
   final ValueChanged<HardwareKeyEntry> onViewHardwareKeyPublicKey;
+  final VoidCallback onSelectOpenKeychainKey;
+  final VoidCallback onClearOpenKeychainKey;
   final ValueChanged<bool> onForwardAgentChanged;
   final ValueChanged<bool> onExternalAuthOfferKeyChanged;
 
@@ -211,6 +225,19 @@ class HostAuthenticationSection extends StatelessWidget {
             onViewPublicKey: onViewHardwareKeyPublicKey,
           ),
         ],
+        if (authMethod == SshAuthMethod.openKeychain) ...[
+          AuthExplainer(method: authMethod),
+          const SizedBox(height: 16),
+          OpenKeychainKeyPanel(
+            description: openKeychainKeyDescription,
+            sshPublicKey: openKeychainSshPublicKey,
+            available: openKeychainAvailable,
+            loading: openKeychainLoading,
+            errorText: openKeychainError,
+            onSelect: onSelectOpenKeychainKey,
+            onClear: onClearOpenKeychainKey,
+          ),
+        ],
         if (authMethod == SshAuthMethod.privateKey) ...[
           AuthExplainer(method: authMethod),
           const SizedBox(height: 16),
@@ -266,7 +293,8 @@ class HostAuthenticationSection extends StatelessWidget {
           ),
         ],
         if (authMethod == SshAuthMethod.privateKey ||
-            authMethod == SshAuthMethod.hardwareKey) ...[
+            authMethod == SshAuthMethod.hardwareKey ||
+            authMethod == SshAuthMethod.openKeychain) ...[
           const SizedBox(height: 10),
           Material(
             color: Colors.transparent,
@@ -275,7 +303,7 @@ class HostAuthenticationSection extends StatelessWidget {
               title: const Text('Forward SSH agent'),
               subtitle: const Text(
                 'Let hosts you connect to use this key to authenticate '
-                'onward. Hardware keys prompt for a touch on each use.',
+                'onward. Hardware-backed keys may prompt on each use.',
               ),
               value: forwardAgent,
               onChanged: onForwardAgentChanged,
@@ -285,6 +313,223 @@ class HostAuthenticationSection extends StatelessWidget {
       ],
     );
   }
+}
+
+class OpenKeychainKeyPanel extends StatelessWidget {
+  const OpenKeychainKeyPanel({
+    required this.description,
+    required this.sshPublicKey,
+    required this.available,
+    required this.loading,
+    required this.errorText,
+    required this.onSelect,
+    required this.onClear,
+    super.key,
+  });
+
+  final String description;
+  final String sshPublicKey;
+  final bool available;
+  final bool loading;
+  final String? errorText;
+  final VoidCallback onSelect;
+  final VoidCallback onClear;
+
+  bool get _hasKey =>
+      description.trim().isNotEmpty && sshPublicKey.trim().isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Color.alphaBlend(
+              colorScheme.secondary.withValues(alpha: 0.08),
+              colorScheme.surface,
+            ),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: colorScheme.outlineVariant),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    available ? Icons.android_rounded : Icons.block_rounded,
+                    size: 18,
+                    color: available ? colorScheme.primary : colorScheme.error,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      available
+                          ? 'Android OpenKeychain is available.'
+                          : 'OpenKeychain SSH auth is unavailable on this device.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Select the OpenPGP/YubiKey SSH key from Android OpenKeychain. '
+                'Conduit stores only the key id, description, and SSH public key.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  height: 1.25,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_hasKey) ...[
+          const SizedBox(height: 12),
+          _OpenKeychainSelectedKey(
+            description: description,
+            sshPublicKey: sshPublicKey,
+          ),
+        ],
+        if (errorText != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            errorText!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.error,
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: available && !loading ? onSelect : null,
+                icon: loading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.key_rounded, size: 18),
+                label: Text(_hasKey ? 'Change key' : 'Select key'),
+              ),
+            ),
+            if (_hasKey) ...[
+              const SizedBox(width: 8),
+              TextButton.icon(
+                onPressed: loading ? null : onClear,
+                icon: const Icon(Icons.clear_rounded, size: 18),
+                label: const Text('Clear'),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _OpenKeychainSelectedKey extends StatelessWidget {
+  const _OpenKeychainSelectedKey({
+    required this.description,
+    required this.sshPublicKey,
+  });
+
+  final String description;
+  final String sshPublicKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final summary = _summarizeOpenSshPublicKey(sshPublicKey);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          colorScheme.primary.withValues(alpha: 0.07),
+          colorScheme.surface,
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.verified_user_rounded,
+                size: 18,
+                color: colorScheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  description,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                summary.algorithm,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          if (summary.comment.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              summary.comment,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            sshPublicKey,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontFamily: 'monospace',
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+({String algorithm, String comment}) _summarizeOpenSshPublicKey(String value) {
+  final parts = value.trim().split(RegExp(r'\s+'));
+  final rawAlgorithm = parts.isEmpty ? '' : parts.first;
+  final algorithm = switch (rawAlgorithm) {
+    'ssh-ed25519' => 'Ed25519',
+    'ssh-rsa' => 'RSA',
+    String text when text.startsWith('ecdsa-sha2-') => 'ECDSA',
+    String text when text.isNotEmpty => text,
+    _ => 'SSH key',
+  };
+  final comment = parts.length > 2 ? parts.skip(2).join(' ') : '';
+  return (algorithm: algorithm, comment: comment);
 }
 
 class HostAdvancedSection extends StatelessWidget {

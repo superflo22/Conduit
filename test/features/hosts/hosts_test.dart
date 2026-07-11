@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:conduit/features/hosts/data/dartssh2_ssh_key_service.dart';
 import 'package:conduit/features/hosts/domain/saved_host.dart';
@@ -6,6 +8,8 @@ import 'package:conduit/features/hosts/domain/saved_hosts_repository.dart';
 import 'package:conduit/features/hosts/domain/ssh_key.dart';
 import 'package:conduit/features/hosts/presentation/host_form_page.dart';
 import 'package:conduit/features/hosts/presentation/hosts_controller.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
+import 'package:conduit/features/terminal/data/ssh_client_factory.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -91,6 +95,39 @@ void main() {
       expect(
         base
             .copyWith(
+              authMethod: SshAuthMethod.openKeychain,
+              password: '',
+              openKeychainKeyId: 'openpgp-key-id',
+              openKeychainSshPublicKey: 'ssh-ed25519 AAAA',
+            )
+            .isValid,
+        isTrue,
+      );
+      expect(
+        base
+            .copyWith(
+              authMethod: SshAuthMethod.openKeychain,
+              password: '',
+              openKeychainKeyId: '',
+              openKeychainSshPublicKey: 'ssh-ed25519 AAAA',
+            )
+            .isValid,
+        isFalse,
+      );
+      expect(
+        base
+            .copyWith(
+              authMethod: SshAuthMethod.openKeychain,
+              password: '',
+              openKeychainKeyId: 'openpgp-key-id',
+              openKeychainSshPublicKey: '',
+            )
+            .isValid,
+        isFalse,
+      );
+      expect(
+        base
+            .copyWith(
               authMethod: SshAuthMethod.hardwareKey,
               privateKey: '',
               hardwareKeys: const [
@@ -149,6 +186,9 @@ void main() {
         authMethod: SshAuthMethod.privateKey,
         privateKey: '-----BEGIN-----',
         passphrase: 'pp',
+        openKeychainKeyId: 'openpgp-key-id',
+        openKeychainKeyDescription: 'Work key',
+        openKeychainSshPublicKey: 'ssh-ed25519 AAAA',
         tags: const ['prod', 'edge'],
         connectionTimeoutSeconds: 30,
         useMosh: true,
@@ -172,6 +212,15 @@ void main() {
       expect(decoded.authMethod, original.authMethod);
       expect(decoded.privateKey, original.privateKey);
       expect(decoded.passphrase, original.passphrase);
+      expect(decoded.openKeychainKeyId, original.openKeychainKeyId);
+      expect(
+        decoded.openKeychainKeyDescription,
+        original.openKeychainKeyDescription,
+      );
+      expect(
+        decoded.openKeychainSshPublicKey,
+        original.openKeychainSshPublicKey,
+      );
       expect(decoded.tags, original.tags);
       expect(
         decoded.connectionTimeoutSeconds,
@@ -220,6 +269,28 @@ void main() {
       expect(decoded.tmuxSessionName, defaultTmuxSessionName);
       expect(decoded.tmuxStartDirectory, isEmpty);
       expect(decoded.externalAuthOfferKey, isTrue);
+      expect(decoded.openKeychainKeyId, isEmpty);
+      expect(decoded.openKeychainKeyDescription, isEmpty);
+      expect(decoded.openKeychainSshPublicKey, isEmpty);
+    });
+
+    test('older saved hosts ignore non-string OpenKeychain fields', () {
+      final decoded = SavedHost.fromJson(const {
+        'id': 'id',
+        'name': 'Legacy Host',
+        'host': 'example.com',
+        'port': 22,
+        'username': 'root',
+        'authMethod': 'password',
+        'password': 'secret',
+        'openKeychainKeyId': 123,
+        'openKeychainKeyDescription': false,
+        'openKeychainSshPublicKey': ['ssh-ed25519 AAAA'],
+      });
+
+      expect(decoded.openKeychainKeyId, isEmpty);
+      expect(decoded.openKeychainKeyDescription, isEmpty);
+      expect(decoded.openKeychainSshPublicKey, isEmpty);
     });
 
     test('legacy tmux start flag is still supported', () {
@@ -610,6 +681,312 @@ void main() {
     });
   });
 
+  group('HostFormPage OpenKeychain auth', () {
+    Future<SavedHost?> openForm(
+      WidgetTester tester,
+      FakeOpenKeychainSshAuthService service,
+    ) async {
+      SavedHost? savedHost;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  savedHost = await Navigator.of(context).push<SavedHost>(
+                    MaterialPageRoute(
+                      builder: (_) => HostFormPage(
+                        openKeychainSshAuthService: service,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open form'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open form'));
+      await tester.pumpAndSettle();
+      return savedHost;
+    }
+
+    Future<void> enterRequiredFields(WidgetTester tester) async {
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Display name'),
+        'OpenPGP Host',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Host or IP'),
+        'openpgp.example.com',
+      );
+    }
+
+    Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
+      final listPosition =
+          ((find.byType(Scrollable).evaluate().first as StatefulElement).state
+                  as ScrollableState)
+              .position;
+      for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
+        listPosition.jumpTo(
+          (listPosition.pixels + 200).clamp(0.0, listPosition.maxScrollExtent),
+        );
+        await tester.pump();
+      }
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('selects and saves OpenKeychain key metadata', (tester) async {
+      final service = FakeOpenKeychainSshAuthService();
+      SavedHost? savedHost;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  savedHost = await Navigator.of(context).push<SavedHost>(
+                    MaterialPageRoute(
+                      builder: (_) => HostFormPage(
+                        openKeychainSshAuthService: service,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open form'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open form'));
+      await tester.pumpAndSettle();
+      await enterRequiredFields(tester);
+
+      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select key'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('OpenPGP key'), findsOneWidget);
+      expect(find.text(service.sshPublicKey), findsOneWidget);
+
+      await scrollToAndTap(tester, find.text('Add machine'));
+
+      expect(savedHost, isNotNull);
+      expect(savedHost!.authMethod, SshAuthMethod.openKeychain);
+      expect(savedHost!.openKeychainKeyId, service.selectedKey.keyId);
+      expect(
+        savedHost!.openKeychainKeyDescription,
+        service.selectedKey.description,
+      );
+      expect(savedHost!.openKeychainSshPublicKey, service.sshPublicKey);
+      expect(savedHost!.privateKey, isEmpty);
+      expect(savedHost!.hardwareKeys, isEmpty);
+    });
+
+    testWidgets('saved OpenKeychain host builds an identity and signs', (
+      tester,
+    ) async {
+      final rawSignature = _sshSignatureBlob(
+        _openKeychainKeyType,
+        Uint8List.fromList(<int>[9, 8, 7, 6]),
+      );
+      final service = FakeOpenKeychainSshAuthService(
+        selectedKey: const OpenKeychainSshKeySelection(
+          keyId: '0x0D1369B6',
+          description: 'OpenPGP 0x0D1369B6',
+        ),
+        sshPublicKey: _openKeychainPublicKeyFixture,
+        signature: rawSignature,
+      );
+      SavedHost? savedHost;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  savedHost = await Navigator.of(context).push<SavedHost>(
+                    MaterialPageRoute(
+                      builder: (_) => HostFormPage(
+                        openKeychainSshAuthService: service,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open form'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open form'));
+      await tester.pumpAndSettle();
+      await enterRequiredFields(tester);
+
+      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select key'));
+      await tester.pumpAndSettle();
+      await scrollToAndTap(tester, find.text('Add machine'));
+
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+      final challenge = Uint8List.fromList(<int>[0, 1, 2, 250, 255]);
+      final identity = factory.identitiesForTesting(savedHost!)!.single;
+      final signed = await identity.signAsync(challenge);
+
+      expect(savedHost!.authMethod, SshAuthMethod.openKeychain);
+      expect(savedHost!.openKeychainKeyId, '0x0D1369B6');
+      expect(savedHost!.openKeychainSshPublicKey, _openKeychainPublicKeyFixture);
+      expect(service.lastSignedKeyId, '0x0D1369B6');
+      expect(service.lastChallenge, orderedEquals(challenge));
+      expect(
+        service.lastHashAlgorithm,
+        OpenKeychainSshHashAlgorithm.sha384,
+      );
+      expect(signed.encode(), orderedEquals(rawSignature));
+    });
+
+    testWidgets('reports deleted selected OpenKeychain key deterministically', (
+      tester,
+    ) async {
+      final service = FakeOpenKeychainSshAuthService(
+        selectedKey: const OpenKeychainSshKeySelection(
+          keyId: '0x0D1369B6',
+          description: 'OpenPGP 0x0D1369B6',
+        ),
+        getSshPublicKeyFailure: const OpenKeychainSshAuthException(
+          code: OpenKeychainSshAuthException.openKeychainErrorCode,
+          message: 'No such key',
+        ),
+      );
+      await openForm(tester, service);
+      await enterRequiredFields(tester);
+
+      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select key'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'OpenKeychain could not complete SSH authentication. Open '
+          'OpenKeychain, check the selected key, and try again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('No such key'), findsNothing);
+      expect(find.text('OpenPGP 0x0D1369B6'), findsNothing);
+    });
+
+    testWidgets('clears an OpenKeychain key and blocks invalid save', (
+      tester,
+    ) async {
+      final service = FakeOpenKeychainSshAuthService();
+      await openForm(tester, service);
+      await enterRequiredFields(tester);
+
+      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select key'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('OpenPGP key'), findsNothing);
+
+      await scrollToAndTap(tester, find.text('Add machine'));
+      final listPosition =
+          ((find.byType(Scrollable).evaluate().first as StatefulElement).state
+                  as ScrollableState)
+              .position;
+      listPosition.jumpTo(0);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Select an OpenKeychain key before saving this host.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('shows OpenKeychain unavailable guidance and blocks save', (
+      tester,
+    ) async {
+      final service = FakeOpenKeychainSshAuthService(available: false);
+      await openForm(tester, service);
+      await enterRequiredFields(tester);
+
+      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'OpenKeychain SSH auth is only available on Android with OpenKeychain '
+          'installed. Install OpenKeychain and try again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(OutlinedButton, 'Select key'), findsOneWidget);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Select key'),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      await scrollToAndTap(tester, find.text('Add machine'));
+      final listPosition =
+          ((find.byType(Scrollable).evaluate().first as StatefulElement).state
+                  as ScrollableState)
+              .position;
+      listPosition.jumpTo(0);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'OpenKeychain SSH auth is only available on Android with OpenKeychain '
+          'installed. Install OpenKeychain and try again.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('distinguishes OpenKeychain from OpenSSH FIDO hardware stubs', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HostFormPage(
+            openKeychainSshAuthService: FakeOpenKeychainSshAuthService(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('OpenKeychain (YubiKey/OpenPGP)'), findsOneWidget);
+      expect(
+        find.text(
+          'Use Android-only OpenKeychain for OpenPGP/YubiKey SSH keys.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Use OpenSSH FIDO security-key stubs over USB or NFC.'),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('HostFormPage hardware keys', () {
     Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
       final listPosition =
@@ -947,6 +1324,29 @@ void main() {
       ]);
     });
   });
+}
+
+const _openKeychainKeyType = 'ecdsa-sha2-nistp384';
+const _openKeychainPublicKeyFixture =
+    'ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYA== openpgp:0x0D1369B6';
+
+Uint8List _sshSignatureBlob(String type, Uint8List signature) {
+  final builder = BytesBuilder(copy: false)
+    ..add(_sshUtf8(type))
+    ..add(_sshBytes(signature));
+
+  return builder.takeBytes();
+}
+
+Uint8List _sshUtf8(String value) => _sshBytes(utf8.encode(value));
+
+Uint8List _sshBytes(List<int> bytes) {
+  final length = ByteData(4)..setUint32(0, bytes.length);
+  final builder = BytesBuilder(copy: false)
+    ..add(length.buffer.asUint8List())
+    ..add(bytes);
+
+  return builder.takeBytes();
 }
 
 class _SyncKeyService implements SshKeyService {
