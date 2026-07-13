@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.openintents.ssh.authentication.ISshAuthenticationService
@@ -55,11 +56,26 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
         val pending = synchronized(lock) { pendingOperation } ?: return false
         if (requestCode != OPENKEYCHAIN_REQUEST_CODE) return false
         synchronized(lock) { pendingOperation = null }
+        Log.d(
+            TAG,
+            "Received OpenKeychain activity result for ${pending.operation.name}: " +
+                "resultCode=$resultCode, hasData=${data != null}",
+        )
         if (resultCode == Activity.RESULT_CANCELED) {
+            Log.w(TAG, "OpenKeychain interaction was cancelled for ${pending.operation.name}.")
             pending.result.error("cancelled", "OpenKeychain interaction was cancelled.", null)
             return true
         }
-        execute(pending.operation, pending.result)
+        if (data == null) {
+            Log.w(TAG, "OpenKeychain returned no result Intent for ${pending.operation.name}.")
+            pending.result.error(
+                "user_interaction_failed",
+                "OpenKeychain interaction returned no result.",
+                null,
+            )
+            return true
+        }
+        handleApiResult(pending.operation, data, pending.result)
         return true
     }
 
@@ -131,13 +147,41 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
             )
             return
         }
-        when (apiResult.getIntExtra(SshAuthenticationApi.EXTRA_RESULT_CODE, SshAuthenticationApi.RESULT_CODE_ERROR)) {
+        handleApiResult(operation, apiResult, result)
+    }
+
+    private fun handleApiResult(
+        operation: Operation,
+        apiResult: Intent,
+        result: MethodChannel.Result,
+    ) {
+        if (operation == Operation.SelectKey &&
+            !apiResult.hasExtra(SshAuthenticationApi.EXTRA_RESULT_CODE) &&
+            apiResult.hasExtra(SshAuthenticationApi.EXTRA_KEY_ID)
+        ) {
+            Log.d(TAG, "OpenKeychain selectKey returned key metadata without result code.")
+            handleSuccess(operation, apiResult, result)
+            return
+        }
+        val resultCode = apiResult.getIntExtra(
+            SshAuthenticationApi.EXTRA_RESULT_CODE,
+            SshAuthenticationApi.RESULT_CODE_ERROR,
+        )
+        Log.d(
+            TAG,
+            "OpenKeychain API result for ${operation.name}: resultCode=$resultCode",
+        )
+        when (resultCode) {
             SshAuthenticationApi.RESULT_CODE_SUCCESS -> handleSuccess(operation, apiResult, result)
             SshAuthenticationApi.RESULT_CODE_USER_INTERACTION_REQUIRED -> {
                 val pendingIntent = apiResult.getParcelableExtra<PendingIntent>(
                     SshAuthenticationApi.EXTRA_PENDING_INTENT,
                 )
                 if (pendingIntent == null) {
+                    Log.w(
+                        TAG,
+                        "OpenKeychain requested interaction without PendingIntent for ${operation.name}.",
+                    )
                     result.error(
                         "user_interaction_failed",
                         "OpenKeychain requested interaction without a PendingIntent.",
@@ -147,7 +191,17 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
                 }
                 activity.runOnUiThread { launchPendingInteraction(operation, pendingIntent, result) }
             }
-            else -> result.error("openkeychain_error", openKeychainErrorMessage(apiResult), null)
+            else -> {
+                val errorMessage = openKeychainErrorMessage(apiResult)
+                Log.w(
+                    TAG,
+                    "OpenKeychain returned error result for ${operation.name}: " +
+                        "resultCode=$resultCode, " +
+                        "message=${sanitizeOpenKeychainErrorMessage(errorMessage)}",
+                )
+                logErrorExtras(operation, apiResult)
+                result.error("openkeychain_error", errorMessage, null)
+            }
         }
     }
 
@@ -156,8 +210,18 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
             Operation.SelectKey -> {
                 val keyId = data.getStringExtra(SshAuthenticationApi.EXTRA_KEY_ID)
                 val keyDescription = data.getStringExtra(SshAuthenticationApi.EXTRA_KEY_DESCRIPTION)
-                if (keyId == null || keyDescription == null) {
-                    result.error("openkeychain_error", "OpenKeychain returned incomplete key selection.", null)
+                    ?: "OpenKeychain key"
+                if (keyId == null) {
+                    Log.w(
+                        TAG,
+                        "OpenKeychain returned incomplete key selection: " +
+                            "hasKeyId=false, hasDescription=${data.hasExtra(SshAuthenticationApi.EXTRA_KEY_DESCRIPTION)}",
+                    )
+                    result.error(
+                        "openkeychain_error",
+                        "OpenKeychain returned incomplete key selection.",
+                        null,
+                    )
                     return
                 }
                 result.success(mapOf("keyId" to keyId, "keyDescription" to keyDescription))
@@ -165,6 +229,7 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
             is Operation.GetSshPublicKey -> {
                 val sshPublicKey = data.getStringExtra(SshAuthenticationApi.EXTRA_SSH_PUBLIC_KEY)
                 if (sshPublicKey == null) {
+                    Log.w(TAG, "OpenKeychain returned no SSH public key for ${operation.name}.")
                     result.error("openkeychain_error", "OpenKeychain returned no SSH public key.", null)
                     return
                 }
@@ -173,6 +238,7 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
             is Operation.Sign -> {
                 val signature = data.getByteArrayExtra(SshAuthenticationApi.EXTRA_SIGNATURE)
                 if (signature == null) {
+                    Log.w(TAG, "OpenKeychain returned no SSH signature for ${operation.name}.")
                     result.error("openkeychain_error", "OpenKeychain returned no SSH signature.", null)
                     return
                 }
@@ -188,12 +254,14 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
     ) {
         synchronized(lock) {
             if (pendingOperation != null) {
+                Log.w(TAG, "OpenKeychain interaction requested while another operation is pending.")
                 result.error("user_interaction_failed", "Another OpenKeychain interaction is pending.", null)
                 return
             }
             pendingOperation = PendingOperation(operation, result)
         }
         try {
+            Log.d(TAG, "Launching OpenKeychain pending interaction for ${operation.name}.")
             activity.startIntentSenderForResult(
                 pendingIntent.intentSender,
                 OPENKEYCHAIN_REQUEST_CODE,
@@ -204,6 +272,7 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
             )
         } catch (error: Exception) {
             synchronized(lock) { pendingOperation = null }
+            Log.w(TAG, "Could not launch OpenKeychain interaction for ${operation.name}.", error)
             result.error(
                 "user_interaction_failed",
                 error.message ?: "Could not launch OpenKeychain interaction.",
@@ -215,6 +284,42 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
     private fun openKeychainErrorMessage(data: Intent): String {
         val error = data.getParcelableExtra<SshAuthenticationApiError>(SshAuthenticationApi.EXTRA_ERROR)
         return error?.message ?: "OpenKeychain SSH authentication failed."
+    }
+
+    private fun sanitizeOpenKeychainErrorMessage(message: String): String {
+        return message
+            .replace(Regex("\\b0x[0-9A-Fa-f]{8,}\\b"), "<redacted-key-id>")
+            .replace(Regex("\\b[0-9A-Fa-f]{16,}\\b"), "<redacted-hex>")
+            .replace(
+                Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"),
+                "<redacted-email>",
+            )
+    }
+
+    private fun logErrorExtras(operation: Operation, data: Intent) {
+        val extras = data.extras
+        if (extras == null || extras.isEmpty) {
+            Log.w(TAG, "OpenKeychain error result extras for ${operation.name}: none")
+            return
+        }
+        val summary = extras.keySet()
+            .sorted()
+            .joinToString { key ->
+                val value = extras.get(key)
+                "$key=${safeExtraType(value)}"
+            }
+        Log.w(TAG, "OpenKeychain error result extras for ${operation.name}: $summary")
+    }
+
+    private fun safeExtraType(value: Any?): String {
+        return when (value) {
+            null -> "null"
+            is ByteArray -> "ByteArray(size=${value.size})"
+            is IntArray -> "IntArray(size=${value.size})"
+            is LongArray -> "LongArray(size=${value.size})"
+            is Array<*> -> "Array(size=${value.size})"
+            else -> value.javaClass.name
+        }
     }
 
     private sealed class Operation {
@@ -258,6 +363,13 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
                 is GetSshPublicKey -> SshAuthenticationApi.ACTION_GET_SSH_PUBLIC_KEY
                 is Sign -> SshAuthenticationApi.ACTION_SIGN
             }
+
+        val name: String
+            get() = when (this) {
+                SelectKey -> "selectKey"
+                is GetSshPublicKey -> "getSshPublicKey"
+                is Sign -> "sign"
+            }
     }
 
     private data class PendingOperation(
@@ -266,6 +378,7 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
     )
 
     companion object {
+        private const val TAG = "OpenKeychainSshAuth"
         private const val OPENKEYCHAIN_PACKAGE = "org.sufficientlysecure.keychain"
         private const val OPENKEYCHAIN_REQUEST_CODE = 3001
     }
