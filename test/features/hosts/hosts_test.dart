@@ -123,7 +123,7 @@ void main() {
               openKeychainSshPublicKey: '',
             )
             .isValid,
-        isFalse,
+        isTrue,
       );
       expect(
         base
@@ -510,6 +510,8 @@ void main() {
         );
         await tester.pump();
       }
+      await tester.ensureVisible(addButton);
+      await tester.pumpAndSettle();
       await tester.tap(addButton);
       await tester.pumpAndSettle();
       listPosition.jumpTo(0);
@@ -695,9 +697,8 @@ void main() {
                 onPressed: () async {
                   savedHost = await Navigator.of(context).push<SavedHost>(
                     MaterialPageRoute(
-                      builder: (_) => HostFormPage(
-                        openKeychainSshAuthService: service,
-                      ),
+                      builder: (_) =>
+                          HostFormPage(openKeychainSshAuthService: service),
                     ),
                   );
                 },
@@ -751,9 +752,8 @@ void main() {
                 onPressed: () async {
                   savedHost = await Navigator.of(context).push<SavedHost>(
                     MaterialPageRoute(
-                      builder: (_) => HostFormPage(
-                        openKeychainSshAuthService: service,
-                      ),
+                      builder: (_) =>
+                          HostFormPage(openKeychainSshAuthService: service),
                     ),
                   );
                 },
@@ -767,13 +767,21 @@ void main() {
       await tester.pumpAndSettle();
       await enterRequiredFields(tester);
 
-      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Select key'));
-      await tester.pumpAndSettle();
+      await scrollToAndTap(
+        tester,
+        find.text('OpenKeychain (YubiKey/OpenPGP)').first,
+      );
+      await scrollToAndTap(tester, find.text('Select key'));
 
       expect(find.text('OpenPGP key'), findsOneWidget);
-      expect(find.text(service.sshPublicKey), findsOneWidget);
+      expect(
+        find.text('SSH public key will be requested when connecting.'),
+        findsOneWidget,
+      );
+      expect(find.text(service.sshPublicKey), findsNothing);
+      expect(service.selectKeyCalls, 1);
+      expect(service.getSshPublicKeyCalls, 0);
+      expect(service.signCalls, 0);
 
       await scrollToAndTap(tester, find.text('Add machine'));
 
@@ -784,9 +792,68 @@ void main() {
         savedHost!.openKeychainKeyDescription,
         service.selectedKey.description,
       );
-      expect(savedHost!.openKeychainSshPublicKey, service.sshPublicKey);
+      expect(savedHost!.openKeychainSshPublicKey, isEmpty);
       expect(savedHost!.privateKey, isEmpty);
       expect(savedHost!.hardwareKeys, isEmpty);
+    });
+
+    testWidgets('selection result keeps OpenKeychain as saved auth method', (
+      tester,
+    ) async {
+      final completer = Completer<OpenKeychainSshKeySelection>();
+      final service = FakeOpenKeychainSshAuthService(
+        selectKeyCompleter: completer,
+      );
+      SavedHost? savedHost;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  savedHost = await Navigator.of(context).push<SavedHost>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          HostFormPage(openKeychainSshAuthService: service),
+                    ),
+                  );
+                },
+                child: const Text('Open form'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open form'));
+      await tester.pumpAndSettle();
+      await enterRequiredFields(tester);
+
+      await scrollToAndTap(
+        tester,
+        find.text('OpenKeychain (YubiKey/OpenPGP)').first,
+      );
+      await tester.ensureVisible(find.text('Select key'));
+      await tester.pump();
+      await tester.tap(find.text('Select key'));
+      await tester.pump();
+      await tester.ensureVisible(find.text('Password').first);
+      await tester.pump();
+      await tester.tap(find.text('Password').first);
+      await tester.pump();
+
+      completer.complete(service.selectedKey);
+      await tester.pumpAndSettle();
+      await scrollToAndTap(tester, find.text('Add machine'));
+
+      expect(savedHost, isNotNull);
+      expect(savedHost!.authMethod, SshAuthMethod.openKeychain);
+      expect(savedHost!.openKeychainKeyId, service.selectedKey.keyId);
+      expect(
+        savedHost!.openKeychainKeyDescription,
+        service.selectedKey.description,
+      );
+      expect(service.getSshPublicKeyCalls, 0);
+      expect(service.signCalls, 0);
     });
 
     testWidgets('saved OpenKeychain host builds an identity and signs', (
@@ -813,9 +880,8 @@ void main() {
                 onPressed: () async {
                   savedHost = await Navigator.of(context).push<SavedHost>(
                     MaterialPageRoute(
-                      builder: (_) => HostFormPage(
-                        openKeychainSshAuthService: service,
-                      ),
+                      builder: (_) =>
+                          HostFormPage(openKeychainSshAuthService: service),
                     ),
                   );
                 },
@@ -829,10 +895,11 @@ void main() {
       await tester.pumpAndSettle();
       await enterRequiredFields(tester);
 
-      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Select key'));
-      await tester.pumpAndSettle();
+      await scrollToAndTap(
+        tester,
+        find.text('OpenKeychain (YubiKey/OpenPGP)').first,
+      );
+      await scrollToAndTap(tester, find.text('Select key'));
       await scrollToAndTap(tester, find.text('Add machine'));
 
       final factory = SshClientFactory(
@@ -840,22 +907,22 @@ void main() {
         openKeychainSshAuthService: service,
       );
       final challenge = Uint8List.fromList(<int>[0, 1, 2, 250, 255]);
-      final identity = factory.identitiesForTesting(savedHost!)!.single;
+      final identity = (await factory.identitiesForTesting(savedHost!))!.single;
+      expect(service.getSshPublicKeyCalls, 1);
+      expect(service.lastPublicKeyRequestKeyId, '0x0D1369B6');
+      expect(service.signCalls, 0);
       final signed = await identity.signAsync(challenge);
 
       expect(savedHost!.authMethod, SshAuthMethod.openKeychain);
       expect(savedHost!.openKeychainKeyId, '0x0D1369B6');
-      expect(savedHost!.openKeychainSshPublicKey, _openKeychainPublicKeyFixture);
+      expect(savedHost!.openKeychainSshPublicKey, isEmpty);
       expect(service.lastSignedKeyId, '0x0D1369B6');
       expect(service.lastChallenge, orderedEquals(challenge));
-      expect(
-        service.lastHashAlgorithm,
-        OpenKeychainSshHashAlgorithm.sha384,
-      );
+      expect(service.lastHashAlgorithm, OpenKeychainSshHashAlgorithm.sha384);
       expect(signed.encode(), orderedEquals(rawSignature));
     });
 
-    testWidgets('reports deleted selected OpenKeychain key deterministically', (
+    testWidgets('does not fetch the OpenKeychain public key during selection', (
       tester,
     ) async {
       final service = FakeOpenKeychainSshAuthService(
@@ -871,20 +938,16 @@ void main() {
       await openForm(tester, service);
       await enterRequiredFields(tester);
 
-      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Select key'));
-      await tester.pumpAndSettle();
-
-      expect(
-        find.text(
-          'OpenKeychain could not complete SSH authentication. Open '
-          'OpenKeychain, check the selected key, and try again.',
-        ),
-        findsOneWidget,
+      await scrollToAndTap(
+        tester,
+        find.text('OpenKeychain (YubiKey/OpenPGP)').first,
       );
+      await scrollToAndTap(tester, find.text('Select key'));
+
+      expect(service.getSshPublicKeyCalls, 0);
+      expect(service.signCalls, 0);
       expect(find.text('No such key'), findsNothing);
-      expect(find.text('OpenPGP 0x0D1369B6'), findsNothing);
+      expect(find.text('OpenPGP 0x0D1369B6'), findsOneWidget);
     });
 
     testWidgets('clears an OpenKeychain key and blocks invalid save', (
@@ -894,12 +957,12 @@ void main() {
       await openForm(tester, service);
       await enterRequiredFields(tester);
 
-      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Select key'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Clear'));
-      await tester.pumpAndSettle();
+      await scrollToAndTap(
+        tester,
+        find.text('OpenKeychain (YubiKey/OpenPGP)').first,
+      );
+      await scrollToAndTap(tester, find.text('Select key'));
+      await scrollToAndTap(tester, find.text('Clear'));
 
       expect(find.text('OpenPGP key'), findsNothing);
 
@@ -924,8 +987,10 @@ void main() {
       await openForm(tester, service);
       await enterRequiredFields(tester);
 
-      await tester.tap(find.text('OpenKeychain (YubiKey/OpenPGP)').first);
-      await tester.pumpAndSettle();
+      await scrollToAndTap(
+        tester,
+        find.text('OpenKeychain (YubiKey/OpenPGP)').first,
+      );
 
       expect(
         find.text(
@@ -1082,10 +1147,7 @@ void main() {
 
       expect(find.text('Ed25519 SK'), findsOneWidget);
 
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Label'),
-        'backup',
-      );
+      await tester.enterText(find.widgetWithText(TextField, 'Label'), 'backup');
       await tester.ensureVisible(find.text('Add key'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Add key'));
@@ -1115,9 +1177,7 @@ void main() {
       );
     });
 
-    testWidgets('adds a key typed into the sheet input field', (
-      tester,
-    ) async {
+    testWidgets('adds a key typed into the sheet input field', (tester) async {
       await tester.pumpWidget(const MaterialApp(home: HostFormPage()));
 
       await tester.tap(find.text('Hardware key').first);
@@ -1140,9 +1200,7 @@ void main() {
       expect(find.text('Hardware keys (1)'), findsOneWidget);
     });
 
-    testWidgets('shows a legacy single-stub host as one entry', (
-      tester,
-    ) async {
+    testWidgets('shows a legacy single-stub host as one entry', (tester) async {
       final host = SavedHost(
         id: 'id',
         name: 'Legacy',

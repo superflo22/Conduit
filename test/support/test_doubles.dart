@@ -130,6 +130,7 @@ class FakeOpenKeychainSshAuthService implements OpenKeychainSshAuthService {
     Uint8List? signature,
     this.failure,
     this.selectFailure,
+    this.selectKeyCompleter,
     this.getSshPublicKeyFailure,
     this.signFailure,
   }) : signature = signature ?? Uint8List.fromList(const [1, 2, 3]);
@@ -140,10 +141,15 @@ class FakeOpenKeychainSshAuthService implements OpenKeychainSshAuthService {
   Uint8List signature;
   OpenKeychainSshAuthException? failure;
   OpenKeychainSshAuthException? selectFailure;
+  Completer<OpenKeychainSshKeySelection>? selectKeyCompleter;
   OpenKeychainSshAuthException? getSshPublicKeyFailure;
   OpenKeychainSshAuthException? signFailure;
 
+  int selectKeyCalls = 0;
+  int getSshPublicKeyCalls = 0;
+  int signCalls = 0;
   String? lastSignedKeyId;
+  String? lastPublicKeyRequestKeyId;
   Uint8List? lastChallenge;
   int? lastHashAlgorithm;
 
@@ -152,12 +158,19 @@ class FakeOpenKeychainSshAuthService implements OpenKeychainSshAuthService {
 
   @override
   Future<OpenKeychainSshKeySelection> selectKey() async {
+    selectKeyCalls += 1;
     _throwIfNeeded(selectFailure);
+    final completer = selectKeyCompleter;
+    if (completer != null) {
+      return completer.future;
+    }
     return selectedKey;
   }
 
   @override
   Future<String> getSshPublicKey(String keyId) async {
+    getSshPublicKeyCalls += 1;
+    lastPublicKeyRequestKeyId = keyId;
     _throwIfNeeded(getSshPublicKeyFailure);
     return sshPublicKey;
   }
@@ -168,6 +181,7 @@ class FakeOpenKeychainSshAuthService implements OpenKeychainSshAuthService {
     required Uint8List challenge,
     required int hashAlgorithm,
   }) async {
+    signCalls += 1;
     _throwIfNeeded(signFailure);
     lastSignedKeyId = keyId;
     lastChallenge = Uint8List.fromList(challenge);
