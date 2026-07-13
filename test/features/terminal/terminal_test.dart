@@ -1571,6 +1571,40 @@ void main() {
       },
     );
 
+    test(
+      'public key lookup failure is reported as OpenKeychain auth failure',
+      () async {
+        final service = FakeOpenKeychainSshAuthService(
+          getSshPublicKeyFailure: const OpenKeychainSshAuthException(
+            code: OpenKeychainSshAuthException.openKeychainErrorCode,
+            message: 'OpenKeychain refused public key access.',
+          ),
+        );
+        final factory = SshClientFactory(
+          NoopVerifier(),
+          openKeychainSshAuthService: service,
+        );
+
+        final Object error;
+        try {
+          await factory.identitiesForTesting(_openKeychainHost(publicKey: ''));
+          fail('Expected OpenKeychain public key lookup to fail.');
+        } catch (caught) {
+          error = caught;
+        }
+
+        expect(error, isA<AppFailure>());
+        expect(service.getSshPublicKeyCalls, 1);
+        expect(service.lastPublicKeyRequestKeyId, 'openpgp-key-id');
+        expect(service.signCalls, 0);
+        expect(
+          describeSshConnectionError(error),
+          'OpenKeychain could not complete SSH authentication. Open '
+          'OpenKeychain, check the selected key, and try again.',
+        );
+      },
+    );
+
     test('fails when key id metadata is missing', () async {
       final factory = SshClientFactory(
         NoopVerifier(),
@@ -1649,6 +1683,38 @@ void main() {
                 'OpenKeychain, check the selected key, and try again.',
           ),
         ),
+      );
+    });
+
+    test('signing failure is reported as a connection auth failure', () async {
+      final service = FakeOpenKeychainSshAuthService(
+        signFailure: const OpenKeychainSshAuthException(
+          code: OpenKeychainSshAuthException.openKeychainErrorCode,
+          message: 'OpenKeychain signing failed.',
+        ),
+      );
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+      final identity = (await factory.identitiesForTesting(
+        _openKeychainHost(),
+      ))!.single;
+
+      final Object error;
+      try {
+        await identity.signAsync(Uint8List.fromList(<int>[7, 8, 9]));
+        fail('Expected OpenKeychain signing to fail.');
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error, isA<AppFailure>());
+      expect(service.signCalls, 1);
+      expect(
+        describeSshConnectionError(error),
+        'OpenKeychain could not complete SSH authentication. Open '
+        'OpenKeychain, check the selected key, and try again.',
       );
     });
   });

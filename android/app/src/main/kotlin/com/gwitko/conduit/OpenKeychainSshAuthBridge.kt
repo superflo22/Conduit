@@ -75,7 +75,12 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
             )
             return true
         }
-        handleApiResult(pending.operation, data, pending.result)
+        if (pending.operation == Operation.SelectKey) {
+            handleApiResult(pending.operation, data, pending.result)
+        } else {
+            Log.d(TAG, "Resuming OpenKeychain API after interaction for ${pending.operation.name}.")
+            execute(pending.operation, pending.result, data)
+        }
         return true
     }
 
@@ -105,7 +110,11 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
         }
     }
 
-    private fun execute(operation: Operation, result: MethodChannel.Result) {
+    private fun execute(
+        operation: Operation,
+        result: MethodChannel.Result,
+        apiIntent: Intent = operation.toIntent(),
+    ) {
         if (!isAvailable()) {
             result.error("unavailable", "OpenKeychain SSH authentication service is unavailable.", null)
             return
@@ -119,7 +128,7 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
         val connected = currentConnection.connect(object : SshAuthenticationConnection.OnBound {
             override fun onBound(sshAgent: ISshAuthenticationService) {
                 if (!completed.compareAndSet(false, true)) return
-                Thread { executeBound(sshAgent, operation, result) }.start()
+                Thread { executeBound(sshAgent, operation, apiIntent, result) }.start()
             }
 
             override fun onError() {
@@ -135,10 +144,11 @@ class OpenKeychainSshAuthBridge(private val activity: Activity) {
     private fun executeBound(
         sshAgent: ISshAuthenticationService,
         operation: Operation,
+        apiIntent: Intent,
         result: MethodChannel.Result,
     ) {
         val apiResult = try {
-            SshAuthenticationApi(activity.applicationContext, sshAgent).executeApi(operation.toIntent())
+            SshAuthenticationApi(activity.applicationContext, sshAgent).executeApi(apiIntent)
         } catch (error: Throwable) {
             result.error(
                 "openkeychain_error",
