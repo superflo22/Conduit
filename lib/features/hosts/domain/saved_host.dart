@@ -207,9 +207,7 @@ class SavedHost {
               ? hardwareKeys.every((key) => key.isValid)
               : privateKey.trim().isNotEmpty,
         SshAuthMethod.external => true,
-        SshAuthMethod.openKeychain =>
-          openKeychainKeyId.isNotEmpty &&
-              openKeychainSshPublicKey.trim().isNotEmpty,
+        SshAuthMethod.openKeychain => openKeychainKeyId.trim().isNotEmpty,
       };
 
   /// Hardware-key stubs to authenticate with, tolerating hosts created
@@ -346,6 +344,11 @@ class SavedHost {
   }
 
   factory SavedHost.fromJson(Map<String, Object?> json) {
+    String stringOrEmpty(String key) {
+      final value = json[key];
+      return value is String ? value : '';
+    }
+
     final authMethod = SshAuthMethod.values.firstWhere(
       (method) => method.name == json['authMethod'],
       orElse: () => SshAuthMethod.password,
@@ -370,11 +373,9 @@ class SavedHost {
       passphrase: json['passphrase'] as String? ?? '',
       hardwareKeys: _parseHardwareKeys(json),
       externalAuthOfferKey: json['externalAuthOfferKey'] as bool? ?? true,
-      openKeychainKeyId: json['openKeychainKeyId'] as String? ?? '',
-      openKeychainKeyDescription:
-          json['openKeychainKeyDescription'] as String? ?? '',
-      openKeychainSshPublicKey:
-          json['openKeychainSshPublicKey'] as String? ?? '',
+      openKeychainKeyId: stringOrEmpty('openKeychainKeyId'),
+      openKeychainKeyDescription: stringOrEmpty('openKeychainKeyDescription'),
+      openKeychainSshPublicKey: stringOrEmpty('openKeychainSshPublicKey'),
       forwardAgent: json['forwardAgent'] as bool? ?? false,
       tags: tags,
       connectionTimeoutSeconds: json['connectionTimeoutSeconds'] as int? ?? 12,

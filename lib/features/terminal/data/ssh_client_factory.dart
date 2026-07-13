@@ -29,8 +29,8 @@ class SshClientFactory {
              closeDevice: FidoHardwareKeyCtapDevice.close,
              onStatus: SecurityKeyInteraction.instance.announce,
              onPinRequest: SecurityKeyInteraction.instance.requestPin,
-              onKeySelect: SecurityKeyInteraction.instance.requestKeySelection,
-            ),
+             onKeySelect: SecurityKeyInteraction.instance.requestKeySelection,
+           ),
        _openKeychainSshAuthService =
            openKeychainSshAuthService ??
            const MethodChannelOpenKeychainSshAuthService(),
@@ -50,7 +50,7 @@ class SshClientFactory {
         host.port,
         timeout: Duration(seconds: host.connectionTimeoutSeconds),
       );
-      final identities = _identitiesFor(host);
+      final identities = await _identitiesFor(host);
       return SSHClient(
         socket,
         username: host.username.trim(),
@@ -73,7 +73,7 @@ class SshClientFactory {
     }
   }
 
-  List<SSHKeyPair>? _identitiesFor(SavedHost host) {
+  Future<List<SSHKeyPair>?> _identitiesFor(SavedHost host) async {
     if (host.authMethod == SshAuthMethod.openKeychain) {
       return _openKeychainIdentitiesFor(host);
     }
@@ -144,14 +144,20 @@ class SshClientFactory {
     return _securityKeySigner.attach(keyPairs, labels: labels);
   }
 
-  List<SSHKeyPair> _openKeychainIdentitiesFor(SavedHost host) {
+  Future<List<SSHKeyPair>> _openKeychainIdentitiesFor(SavedHost host) async {
     final keyId = host.openKeychainKeyId.trim();
-    final publicKeyText = host.openKeychainSshPublicKey.trim();
-    if (keyId.isEmpty || publicKeyText.isEmpty) {
+    if (keyId.isEmpty) {
       throw const AppFailure('OpenKeychain SSH key metadata is incomplete.');
     }
 
     try {
+      final cachedPublicKeyText = host.openKeychainSshPublicKey.trim();
+      final publicKeyText = cachedPublicKeyText.isNotEmpty
+          ? cachedPublicKeyText
+          : (await _openKeychainSshAuthService.getSshPublicKey(keyId)).trim();
+      if (publicKeyText.isEmpty) {
+        throw const AppFailure('OpenKeychain SSH public key is empty.');
+      }
       final parsedKey = _parseOpenKeychainPublicKey(publicKeyText);
       return [
         SSHCallbackKeyPair(
@@ -185,7 +191,10 @@ class SshClientFactory {
     } on AppFailure {
       rethrow;
     } catch (error) {
-      throw AppFailure('OpenKeychain SSH public key could not be loaded.', error);
+      throw AppFailure(
+        'OpenKeychain SSH public key could not be loaded.',
+        error,
+      );
     }
   }
 
@@ -213,8 +222,9 @@ class SshClientFactory {
       'ecdsa-sha2-nistp521' => OpenKeychainSshHashAlgorithm.sha512,
       // OpenKeychain ignores the hash for EdDSA; sha512 matches Ed25519 size.
       'ssh-ed25519' => OpenKeychainSshHashAlgorithm.sha512,
-      'ssh-rsa' || 'rsa-sha2-256' || 'rsa-sha2-512' =>
-        OpenKeychainSshHashAlgorithm.sha256,
+      'ssh-rsa' ||
+      'rsa-sha2-256' ||
+      'rsa-sha2-512' => OpenKeychainSshHashAlgorithm.sha256,
       _ => throw AppFailure(
         'OpenKeychain SSH key type "$algorithm" is not supported.',
       ),
@@ -222,7 +232,7 @@ class SshClientFactory {
   }
 
   @visibleForTesting
-  List<SSHKeyPair>? identitiesForTesting(SavedHost host) =>
+  Future<List<SSHKeyPair>?> identitiesForTesting(SavedHost host) =>
       _identitiesFor(host);
 
   SSHAgentHandler? _agentHandlerFor(
@@ -240,8 +250,8 @@ class SshClientFactory {
   }
 
   @visibleForTesting
-  SSHAgentHandler? agentHandlerForTesting(SavedHost host) =>
-      _agentHandlerFor(host, _identitiesFor(host));
+  Future<SSHAgentHandler?> agentHandlerForTesting(SavedHost host) async =>
+      _agentHandlerFor(host, await _identitiesFor(host));
 
   @visibleForTesting
   String formatFingerprintForTesting(Uint8List bytes) =>

@@ -335,8 +335,7 @@ class OpenKeychainKeyPanel extends StatelessWidget {
   final VoidCallback onSelect;
   final VoidCallback onClear;
 
-  bool get _hasKey =>
-      description.trim().isNotEmpty && sshPublicKey.trim().isNotEmpty;
+  bool get _hasKey => description.trim().isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
@@ -381,7 +380,8 @@ class OpenKeychainKeyPanel extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 'Select the OpenPGP/YubiKey SSH key from Android OpenKeychain. '
-                'Conduit stores only the key id, description, and SSH public key.',
+                'Conduit stores the key selection and requests the SSH public '
+                'key when connecting.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                   height: 1.25,
@@ -483,12 +483,13 @@ class _OpenKeychainSelectedKey extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                summary.algorithm,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+              if (sshPublicKey.trim().isNotEmpty)
+                Text(
+                  summary.algorithm,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
             ],
           ),
           if (summary.comment.isNotEmpty) ...[
@@ -504,11 +505,13 @@ class _OpenKeychainSelectedKey extends StatelessWidget {
           ],
           const SizedBox(height: 6),
           Text(
-            sshPublicKey,
+            sshPublicKey.trim().isEmpty
+                ? 'SSH public key will be requested when connecting.'
+                : sshPublicKey,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'monospace',
+              fontFamily: sshPublicKey.trim().isEmpty ? null : 'monospace',
               color: colorScheme.onSurfaceVariant,
             ),
           ),
@@ -524,8 +527,8 @@ class _OpenKeychainSelectedKey extends StatelessWidget {
   final algorithm = switch (rawAlgorithm) {
     'ssh-ed25519' => 'Ed25519',
     'ssh-rsa' => 'RSA',
-    String text when text.startsWith('ecdsa-sha2-') => 'ECDSA',
-    String text when text.isNotEmpty => text,
+    final String text when text.startsWith('ecdsa-sha2-') => 'ECDSA',
+    final String text when text.isNotEmpty => text,
     _ => 'SSH key',
   };
   final comment = parts.length > 2 ? parts.skip(2).join(' ') : '';

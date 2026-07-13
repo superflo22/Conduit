@@ -87,9 +87,7 @@ class _HostFormPageState extends State<HostFormPage> {
       _authMethod == SshAuthMethod.hardwareKey ||
       _authMethod == SshAuthMethod.openKeychain;
 
-  bool get _hasUsableOpenKeychainKey =>
-      _openKeychainKeyId.trim().isNotEmpty &&
-      _openKeychainSshPublicKey.trim().isNotEmpty;
+  bool get _hasUsableOpenKeychainKey => _openKeychainKeyId.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -622,15 +620,14 @@ class _HostFormPageState extends State<HostFormPage> {
     });
     try {
       final selection = await widget.openKeychainSshAuthService.selectKey();
-      final sshPublicKey = await widget.openKeychainSshAuthService
-          .getSshPublicKey(selection.keyId);
       if (!mounted) return;
       setState(() {
+        _authMethod = SshAuthMethod.openKeychain;
         _openKeychainAvailable = true;
         _openKeychainLoading = false;
         _openKeychainKeyId = selection.keyId;
         _openKeychainKeyDescription = selection.description;
-        _openKeychainSshPublicKey = sshPublicKey;
+        _openKeychainSshPublicKey = selection.sshPublicKey ?? '';
       });
     } on OpenKeychainSshAuthException catch (exception) {
       if (!mounted) return;
