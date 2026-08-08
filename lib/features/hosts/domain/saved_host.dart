@@ -2,6 +2,8 @@ enum SshAuthMethod { password, privateKey, hardwareKey, external, openKeychain }
 
 enum TmuxPrefixKey { controlB, controlA }
 
+enum PortForwardMode { local, remote, dynamic }
+
 const defaultTmuxPrefixKey = TmuxPrefixKey.controlB;
 const defaultTmuxSessionName = 'conduit';
 
@@ -61,6 +63,100 @@ class HardwareKeyEntry {
     );
     return entry.isValid ? entry : null;
   }
+}
+
+class PortForwardRule {
+  const PortForwardRule({
+    required this.id,
+    required this.name,
+    required this.mode,
+    required this.enabled,
+    required this.bindHost,
+    required this.bindPort,
+    this.destinationHost = '',
+    this.destinationPort,
+  });
+
+  final String id;
+  final String name;
+  final PortForwardMode mode;
+  final bool enabled;
+  final String bindHost;
+  final int bindPort;
+  final String destinationHost;
+  final int? destinationPort;
+
+  bool get isValid {
+    if (id.isEmpty || bindHost.trim().isEmpty || !_isValidPort(bindPort)) {
+      return false;
+    }
+    if (mode == PortForwardMode.dynamic) {
+      return true;
+    }
+    return destinationHost.trim().isNotEmpty &&
+        destinationPort != null &&
+        _isValidPort(destinationPort!);
+  }
+
+  Map<String, Object?> toJson() {
+    return {
+      'id': id,
+      'name': name,
+      'mode': mode.name,
+      'enabled': enabled,
+      'bindHost': bindHost,
+      'bindPort': bindPort,
+      'destinationHost': destinationHost,
+      'destinationPort': destinationPort,
+    };
+  }
+
+  static PortForwardRule? fromJson(Object? json) {
+    if (json is! Map) {
+      return null;
+    }
+    final id = json['id'];
+    final name = json['name'];
+    final modeName = json['mode'];
+    final enabled = json['enabled'];
+    final bindHost = json['bindHost'];
+    final bindPort = json['bindPort'];
+    final destinationHost = json['destinationHost'];
+    final destinationPort = json['destinationPort'];
+    if (id is! String ||
+        modeName is! String ||
+        bindHost is! String ||
+        bindPort is! int) {
+      return null;
+    }
+    final mode = PortForwardMode.values.firstWhere(
+      (mode) => mode.name == modeName,
+      orElse: () => PortForwardMode.local,
+    );
+    if (mode.name != modeName) {
+      return null;
+    }
+    final rule = PortForwardRule(
+      id: id,
+      name: name is String ? name : '',
+      mode: mode,
+      enabled: enabled is bool ? enabled : true,
+      bindHost: bindHost,
+      bindPort: bindPort,
+      destinationHost: destinationHost is String ? destinationHost : '',
+      destinationPort: destinationPort is int ? destinationPort : null,
+    );
+    return rule.isValid ? rule : null;
+  }
+}
+
+bool _isValidPort(int port) => port > 0 && port <= 65535;
+
+List<PortForwardRule> _parsePortForwards(Map<String, Object?> json) {
+  return (json['portForwards'] as List? ?? const [])
+      .map(PortForwardRule.fromJson)
+      .whereType<PortForwardRule>()
+      .toList(growable: false);
 }
 
 List<HardwareKeyEntry> _parseHardwareKeys(Map<String, Object?> json) {
@@ -132,6 +228,7 @@ class SavedHost {
     this.privateKey = '',
     this.passphrase = '',
     this.hardwareKeys = const [],
+    this.portForwards = const [],
     this.externalAuthOfferKey = true,
     this.openKeychainKeyId = '',
     this.openKeychainKeyDescription = '',
@@ -173,6 +270,7 @@ class SavedHost {
   final String privateKey;
   final String passphrase;
   final List<HardwareKeyEntry> hardwareKeys;
+  final List<PortForwardRule> portForwards;
   final bool externalAuthOfferKey;
   final String openKeychainKeyId;
   final String openKeychainKeyDescription;
@@ -199,6 +297,7 @@ class SavedHost {
       port <= 65535 &&
       connectionTimeoutSeconds >= 3 &&
       connectionTimeoutSeconds <= 120 &&
+      portForwards.every((rule) => rule.isValid) &&
       switch (authMethod) {
         SshAuthMethod.password => password.isNotEmpty,
         SshAuthMethod.privateKey => privateKey.trim().isNotEmpty,
@@ -248,6 +347,7 @@ class SavedHost {
     String? privateKey,
     String? passphrase,
     List<HardwareKeyEntry>? hardwareKeys,
+    List<PortForwardRule>? portForwards,
     bool? externalAuthOfferKey,
     String? openKeychainKeyId,
     String? openKeychainKeyDescription,
@@ -278,6 +378,7 @@ class SavedHost {
       privateKey: privateKey ?? this.privateKey,
       passphrase: passphrase ?? this.passphrase,
       hardwareKeys: hardwareKeys ?? this.hardwareKeys,
+      portForwards: portForwards ?? this.portForwards,
       externalAuthOfferKey: externalAuthOfferKey ?? this.externalAuthOfferKey,
       openKeychainKeyId: openKeychainKeyId ?? this.openKeychainKeyId,
       openKeychainKeyDescription:
@@ -323,6 +424,7 @@ class SavedHost {
           ? effectiveKeys.first.passphrase
           : passphrase,
       'hardwareKeys': [for (final key in effectiveKeys) key.toJson()],
+      'portForwards': [for (final rule in portForwards) rule.toJson()],
       'externalAuthOfferKey': externalAuthOfferKey,
       'openKeychainKeyId': openKeychainKeyId,
       'openKeychainKeyDescription': openKeychainKeyDescription,
@@ -372,6 +474,7 @@ class SavedHost {
       privateKey: json['privateKey'] as String? ?? '',
       passphrase: json['passphrase'] as String? ?? '',
       hardwareKeys: _parseHardwareKeys(json),
+      portForwards: _parsePortForwards(json),
       externalAuthOfferKey: json['externalAuthOfferKey'] as bool? ?? true,
       openKeychainKeyId: stringOrEmpty('openKeychainKeyId'),
       openKeychainKeyDescription: stringOrEmpty('openKeychainKeyDescription'),
