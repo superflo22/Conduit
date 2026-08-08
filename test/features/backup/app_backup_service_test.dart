@@ -45,76 +45,140 @@ void main() {
       expect(payload['trustedHostKeys'], isNotEmpty);
     });
 
-    test(
-      'public backups preserve OpenKeychain metadata for import',
-      () async {
-        final source = await _Fixture.create(empty: true);
-        source.hostsRepository.persisted = const [
-          SavedHost(
-            id: 'openkeychain-host',
-            name: 'OpenKeychain Host',
-            host: 'openkeychain.example.com',
-            port: 22,
-            username: 'alice',
-            authMethod: SshAuthMethod.openKeychain,
-            password: 'secret-password',
-            privateKey: 'private-key-material',
-            passphrase: 'private-key-passphrase',
-            hardwareKeys: [
-              HardwareKeyEntry(
-                id: 'hardware-key',
-                label: 'YubiKey',
-                privateKey: 'hardware-stub',
-                passphrase: 'hardware-passphrase',
-              ),
-            ],
-            openKeychainKeyId: 'openpgp-key-id',
-            openKeychainKeyDescription: 'Work OpenKeychain key',
-            openKeychainSshPublicKey: 'ssh-ed25519 AAAAopenkeychain',
-          ),
-        ];
-        await source.hostsController.load();
+    test('exports and imports host port forwards unchanged', () async {
+      final source = await _Fixture.create(empty: true);
+      await source.hostsController.upsert(
+        const SavedHost(
+          id: 'forwarded-host',
+          name: 'Forwarded Host',
+          host: 'example.com',
+          port: 22,
+          username: 'alice',
+          authMethod: SshAuthMethod.password,
+          portForwards: [
+            PortForwardRule(
+              id: 'local-web',
+              name: 'Local web',
+              mode: PortForwardMode.local,
+              enabled: true,
+              bindHost: '127.0.0.1',
+              bindPort: 8080,
+              destinationHost: '127.0.0.1',
+              destinationPort: 80,
+            ),
+            PortForwardRule(
+              id: 'socks',
+              name: 'SOCKS',
+              mode: PortForwardMode.dynamic,
+              enabled: false,
+              bindHost: '127.0.0.1',
+              bindPort: 1080,
+            ),
+          ],
+        ),
+      );
 
-        final bytes = await source.service.exportBackup(includeSecrets: false);
-        final exported = utf8.decode(bytes);
-        expect(exported, contains('openpgp-key-id'));
-        expect(exported, contains('Work OpenKeychain key'));
-        expect(exported, contains('ssh-ed25519 AAAAopenkeychain'));
-        expect(exported, isNot(contains('secret-password')));
-        expect(exported, isNot(contains('private-key-material')));
-        expect(exported, isNot(contains('private-key-passphrase')));
-        expect(exported, isNot(contains('hardware-stub')));
-        expect(exported, isNot(contains('hardware-passphrase')));
-        final decoded = jsonDecode(exported) as Map<String, Object?>;
-        final payload = decoded['payload'] as Map<String, Object?>;
-        final hosts = payload['hosts'] as List<Object?>;
-        final host = hosts.single as Map<String, Object?>;
-        final hardwareKeys = host['hardwareKeys'] as List<Object?>;
+      final bytes = await source.service.exportBackup(includeSecrets: false);
+      final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+      final payload = decoded['payload'] as Map<String, Object?>;
+      final hosts = payload['hosts'] as List<Object?>;
+      final host = hosts.single as Map<String, Object?>;
 
-        expect(host['openKeychainKeyId'], 'openpgp-key-id');
-        expect(host['openKeychainKeyDescription'], 'Work OpenKeychain key');
-        expect(
-          host['openKeychainSshPublicKey'],
-          'ssh-ed25519 AAAAopenkeychain',
-        );
-        expect(host['password'], isEmpty);
-        expect(host['privateKey'], isEmpty);
-        expect(host['passphrase'], isEmpty);
-        expect(hardwareKeys, isEmpty);
+      expect(host['portForwards'], [
+        {
+          'id': 'local-web',
+          'name': 'Local web',
+          'mode': 'local',
+          'enabled': true,
+          'bindHost': '127.0.0.1',
+          'bindPort': 8080,
+          'destinationHost': '127.0.0.1',
+          'destinationPort': 80,
+        },
+        {
+          'id': 'socks',
+          'name': 'SOCKS',
+          'mode': 'dynamic',
+          'enabled': false,
+          'bindHost': '127.0.0.1',
+          'bindPort': 1080,
+          'destinationHost': '',
+          'destinationPort': null,
+        },
+      ]);
 
-        final target = await _Fixture.create(empty: true);
-        await target.service.importBackup(bytes);
-        final imported = target.hostsRepository.persisted.single;
+      final target = await _Fixture.create(empty: true);
+      await target.service.importBackup(bytes);
 
-        expect(imported.authMethod, SshAuthMethod.openKeychain);
-        expect(imported.openKeychainKeyId, 'openpgp-key-id');
-        expect(imported.openKeychainKeyDescription, 'Work OpenKeychain key');
-        expect(
-          imported.openKeychainSshPublicKey,
-          'ssh-ed25519 AAAAopenkeychain',
-        );
-      },
-    );
+      expect(
+        target.hostsRepository.persisted.single.portForwards
+            .map((rule) => rule.toJson())
+            .toList(),
+        host['portForwards'],
+      );
+    });
+
+    test('public backups preserve OpenKeychain metadata for import', () async {
+      final source = await _Fixture.create(empty: true);
+      source.hostsRepository.persisted = const [
+        SavedHost(
+          id: 'openkeychain-host',
+          name: 'OpenKeychain Host',
+          host: 'openkeychain.example.com',
+          port: 22,
+          username: 'alice',
+          authMethod: SshAuthMethod.openKeychain,
+          password: 'secret-password',
+          privateKey: 'private-key-material',
+          passphrase: 'private-key-passphrase',
+          hardwareKeys: [
+            HardwareKeyEntry(
+              id: 'hardware-key',
+              label: 'YubiKey',
+              privateKey: 'hardware-stub',
+              passphrase: 'hardware-passphrase',
+            ),
+          ],
+          openKeychainKeyId: 'openpgp-key-id',
+          openKeychainKeyDescription: 'Work OpenKeychain key',
+          openKeychainSshPublicKey: 'ssh-ed25519 AAAAopenkeychain',
+        ),
+      ];
+      await source.hostsController.load();
+
+      final bytes = await source.service.exportBackup(includeSecrets: false);
+      final exported = utf8.decode(bytes);
+      expect(exported, contains('openpgp-key-id'));
+      expect(exported, contains('Work OpenKeychain key'));
+      expect(exported, contains('ssh-ed25519 AAAAopenkeychain'));
+      expect(exported, isNot(contains('secret-password')));
+      expect(exported, isNot(contains('private-key-material')));
+      expect(exported, isNot(contains('private-key-passphrase')));
+      expect(exported, isNot(contains('hardware-stub')));
+      expect(exported, isNot(contains('hardware-passphrase')));
+      final decoded = jsonDecode(exported) as Map<String, Object?>;
+      final payload = decoded['payload'] as Map<String, Object?>;
+      final hosts = payload['hosts'] as List<Object?>;
+      final host = hosts.single as Map<String, Object?>;
+      final hardwareKeys = host['hardwareKeys'] as List<Object?>;
+
+      expect(host['openKeychainKeyId'], 'openpgp-key-id');
+      expect(host['openKeychainKeyDescription'], 'Work OpenKeychain key');
+      expect(host['openKeychainSshPublicKey'], 'ssh-ed25519 AAAAopenkeychain');
+      expect(host['password'], isEmpty);
+      expect(host['privateKey'], isEmpty);
+      expect(host['passphrase'], isEmpty);
+      expect(hardwareKeys, isEmpty);
+
+      final target = await _Fixture.create(empty: true);
+      await target.service.importBackup(bytes);
+      final imported = target.hostsRepository.persisted.single;
+
+      expect(imported.authMethod, SshAuthMethod.openKeychain);
+      expect(imported.openKeychainKeyId, 'openpgp-key-id');
+      expect(imported.openKeychainKeyDescription, 'Work OpenKeychain key');
+      expect(imported.openKeychainSshPublicKey, 'ssh-ed25519 AAAAopenkeychain');
+    });
 
     test(
       'encrypts secret backups and imports them with the password',

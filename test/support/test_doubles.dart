@@ -16,6 +16,7 @@ import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dar
 import 'package:conduit/features/terminal/domain/host_key_prompt.dart';
 import 'package:conduit/features/terminal/domain/host_key_verifier.dart';
 import 'package:conduit/features/terminal/domain/network_connectivity.dart';
+import 'package:conduit/features/terminal/domain/port_forward_runtime.dart';
 import 'package:conduit/features/terminal/domain/predictive_terminal_session.dart';
 import 'package:conduit/features/terminal/domain/roaming_terminal_session.dart';
 import 'package:conduit/features/terminal/domain/ssh_terminal_repository.dart';
@@ -38,6 +39,27 @@ SavedHost buildHost(String id, {String username = 'user'}) {
     username: username,
     authMethod: SshAuthMethod.password,
     password: 'pw',
+  );
+}
+
+PortForwardRule portForwardRule(
+  String id, {
+  PortForwardMode mode = PortForwardMode.local,
+  bool enabled = true,
+  String bindHost = '127.0.0.1',
+  int bindPort = 8080,
+  String destinationHost = 'example.com',
+  int? destinationPort = 80,
+}) {
+  return PortForwardRule(
+    id: id,
+    name: 'Forward $id',
+    mode: mode,
+    enabled: enabled,
+    bindHost: bindHost,
+    bindPort: bindPort,
+    destinationHost: mode == PortForwardMode.dynamic ? '' : destinationHost,
+    destinationPort: mode == PortForwardMode.dynamic ? null : destinationPort,
   );
 }
 
@@ -335,6 +357,34 @@ class TrackableTerminalSession implements SshTerminalSession {
   Future<void> send(List<int> data) async {}
 }
 
+class TrackableForwardingTerminalSession extends TrackableTerminalSession
+    implements PortForwardTerminalSession, PortForwardStatusTerminalSession {
+  TrackableForwardingTerminalSession(this.runtime);
+
+  final FakePortForwardRuntime runtime;
+
+  @override
+  Future<void> applyPortForwards(List<PortForwardRule> rules) {
+    return runtime.apply(rules);
+  }
+
+  @override
+  Map<String, PortForwardRuntimeStatus> get portForwardStatusesByRuleId {
+    return runtime.statusesByRuleId;
+  }
+
+  @override
+  PortForwardRuntimeStatus portForwardStatusFor(String ruleId) {
+    return runtime.statusFor(ruleId);
+  }
+
+  @override
+  Future<void> close() async {
+    await runtime.stopAll();
+    await super.close();
+  }
+}
+
 class ImmediateTerminalRepository implements SshTerminalRepository {
   ImmediateTerminalRepository(this._session);
 
@@ -347,6 +397,53 @@ class ImmediateTerminalRepository implements SshTerminalRepository {
     required int rows,
   }) async {
     return _session;
+  }
+}
+
+class FakePortForwardRuntime implements PortForwardRuntime {
+  final Map<String, String> failuresByRuleId = <String, String>{};
+  final List<List<String>> appliedRuleIds = <List<String>>[];
+  int stopAllCalls = 0;
+
+  final Map<String, PortForwardRuntimeStatus> _statusesByRuleId =
+      <String, PortForwardRuntimeStatus>{};
+
+  @override
+  Map<String, PortForwardRuntimeStatus> get statusesByRuleId =>
+      Map.unmodifiable(_statusesByRuleId);
+
+  @override
+  Future<void> apply(List<PortForwardRule> rules) async {
+    appliedRuleIds.add(rules.map((rule) => rule.id).toList());
+    final currentRuleIds = rules.map((rule) => rule.id).toSet();
+    _statusesByRuleId.removeWhere(
+      (ruleId, _) => !currentRuleIds.contains(ruleId),
+    );
+    for (final rule in rules) {
+      if (!rule.enabled) {
+        _statusesByRuleId[rule.id] = const PortForwardRuntimeStatus.stopped();
+        continue;
+      }
+      _statusesByRuleId[rule.id] = const PortForwardRuntimeStatus.starting();
+      final failure = failuresByRuleId[rule.id];
+      _statusesByRuleId[rule.id] = failure == null
+          ? const PortForwardRuntimeStatus.running()
+          : PortForwardRuntimeStatus.failed(failure);
+    }
+  }
+
+  @override
+  PortForwardRuntimeStatus statusFor(String ruleId) {
+    return _statusesByRuleId[ruleId] ??
+        const PortForwardRuntimeStatus.stopped();
+  }
+
+  @override
+  Future<void> stopAll() async {
+    stopAllCalls += 1;
+    for (final ruleId in _statusesByRuleId.keys.toList()) {
+      _statusesByRuleId[ruleId] = const PortForwardRuntimeStatus.stopped();
+    }
   }
 }
 

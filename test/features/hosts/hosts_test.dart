@@ -238,6 +238,195 @@ void main() {
       expect(decoded.lastConnectedAt, original.lastConnectedAt);
     });
 
+    test('preserves local remote and dynamic port forwards', () {
+      const original = SavedHost(
+        id: 'id',
+        name: 'Forward Host',
+        host: 'example.com',
+        port: 22,
+        username: 'root',
+        authMethod: SshAuthMethod.password,
+        password: 'secret',
+        portForwards: [
+          PortForwardRule(
+            id: 'local-db',
+            name: 'Local database',
+            mode: PortForwardMode.local,
+            enabled: true,
+            bindHost: '127.0.0.1',
+            bindPort: 15432,
+            destinationHost: 'db.internal',
+            destinationPort: 5432,
+          ),
+          PortForwardRule(
+            id: 'remote-web',
+            name: 'Remote web',
+            mode: PortForwardMode.remote,
+            enabled: false,
+            bindHost: '127.0.0.1',
+            bindPort: 18080,
+            destinationHost: 'localhost',
+            destinationPort: 8080,
+          ),
+          PortForwardRule(
+            id: 'socks',
+            name: 'SOCKS proxy',
+            mode: PortForwardMode.dynamic,
+            enabled: true,
+            bindHost: '127.0.0.1',
+            bindPort: 1080,
+          ),
+        ],
+      );
+
+      final decodedJson = jsonDecode(jsonEncode(original.toJson()));
+      final decoded = SavedHost.fromJson(decodedJson as Map<String, Object?>);
+
+      expect(decoded.portForwards, hasLength(3));
+      expect(decoded.portForwards[0].id, 'local-db');
+      expect(decoded.portForwards[0].mode, PortForwardMode.local);
+      expect(decoded.portForwards[0].enabled, isTrue);
+      expect(decoded.portForwards[0].bindHost, '127.0.0.1');
+      expect(decoded.portForwards[0].bindPort, 15432);
+      expect(decoded.portForwards[0].destinationHost, 'db.internal');
+      expect(decoded.portForwards[0].destinationPort, 5432);
+      expect(decoded.portForwards[1].id, 'remote-web');
+      expect(decoded.portForwards[1].mode, PortForwardMode.remote);
+      expect(decoded.portForwards[1].enabled, isFalse);
+      expect(decoded.portForwards[1].destinationHost, 'localhost');
+      expect(decoded.portForwards[1].destinationPort, 8080);
+      expect(decoded.portForwards[2].id, 'socks');
+      expect(decoded.portForwards[2].mode, PortForwardMode.dynamic);
+      expect(decoded.portForwards[2].destinationHost, isEmpty);
+      expect(decoded.portForwards[2].destinationPort, isNull);
+    });
+
+    test('legacy saved hosts default to empty port forwards', () {
+      final decoded = SavedHost.fromJson(const {
+        'id': 'id',
+        'name': 'Legacy Host',
+        'host': 'example.com',
+        'port': 22,
+        'username': 'root',
+        'authMethod': 'password',
+        'password': 'secret',
+      });
+
+      expect(decoded.portForwards, isEmpty);
+    });
+
+    test('drops invalid persisted port forwards', () {
+      final decoded = SavedHost.fromJson(const {
+        'id': 'id',
+        'name': 'Forward Host',
+        'host': 'example.com',
+        'port': 22,
+        'username': 'root',
+        'authMethod': 'password',
+        'password': 'secret',
+        'portForwards': [
+          {
+            'id': '',
+            'name': 'empty id',
+            'mode': 'local',
+            'enabled': true,
+            'bindHost': '127.0.0.1',
+            'bindPort': 8080,
+            'destinationHost': 'example.com',
+            'destinationPort': 80,
+          },
+          {
+            'id': 'empty-bind-host',
+            'name': 'empty bind host',
+            'mode': 'local',
+            'enabled': true,
+            'bindHost': ' ',
+            'bindPort': 8080,
+            'destinationHost': 'example.com',
+            'destinationPort': 80,
+          },
+          {
+            'id': 'port-zero',
+            'name': 'port zero',
+            'mode': 'local',
+            'enabled': true,
+            'bindHost': '127.0.0.1',
+            'bindPort': 0,
+            'destinationHost': 'example.com',
+            'destinationPort': 80,
+          },
+          {
+            'id': 'bind-out-of-range',
+            'name': 'bind out of range',
+            'mode': 'local',
+            'enabled': true,
+            'bindHost': '127.0.0.1',
+            'bindPort': 65536,
+            'destinationHost': 'example.com',
+            'destinationPort': 80,
+          },
+          {
+            'id': 'missing-destination',
+            'name': 'missing destination',
+            'mode': 'local',
+            'enabled': true,
+            'bindHost': '127.0.0.1',
+            'bindPort': 8080,
+          },
+          {
+            'id': 'destination-zero',
+            'name': 'destination zero',
+            'mode': 'remote',
+            'enabled': true,
+            'bindHost': '127.0.0.1',
+            'bindPort': 18080,
+            'destinationHost': 'localhost',
+            'destinationPort': 0,
+          },
+          {
+            'id': 'valid',
+            'name': 'valid',
+            'mode': 'remote',
+            'enabled': true,
+            'bindHost': '127.0.0.1',
+            'bindPort': 18080,
+            'destinationHost': 'localhost',
+            'destinationPort': 8080,
+          },
+        ],
+      });
+
+      expect(decoded.portForwards, hasLength(1));
+      expect(decoded.portForwards.single.id, 'valid');
+    });
+
+    test('dynamic port forwards do not require destination fields', () {
+      final decoded = SavedHost.fromJson(const {
+        'id': 'id',
+        'name': 'Forward Host',
+        'host': 'example.com',
+        'port': 22,
+        'username': 'root',
+        'authMethod': 'password',
+        'password': 'secret',
+        'portForwards': [
+          {
+            'id': 'socks',
+            'name': 'SOCKS proxy',
+            'mode': 'dynamic',
+            'enabled': true,
+            'bindHost': '127.0.0.1',
+            'bindPort': 1080,
+          },
+        ],
+      });
+
+      expect(decoded.portForwards, hasLength(1));
+      expect(decoded.portForwards.single.isValid, isTrue);
+      expect(decoded.portForwards.single.destinationHost, isEmpty);
+      expect(decoded.portForwards.single.destinationPort, isNull);
+    });
+
     test('invalid persisted mosh ports fall back to the default', () {
       final decoded = SavedHost.fromJson(const {
         'id': 'id',
@@ -1216,6 +1405,122 @@ void main() {
 
       expect(find.text('Hardware keys (1)'), findsOneWidget);
       expect(find.text('Hardware key 1'), findsOneWidget);
+    });
+  });
+
+  group('HostFormPage port forwards', () {
+    Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
+      final listPosition =
+          ((find.byType(Scrollable).evaluate().first as StatefulElement).state
+                  as ScrollableState)
+              .position;
+      for (var index = 0; index < 40 && finder.evaluate().isEmpty; index++) {
+        listPosition.jumpTo(
+          (listPosition.pixels + 200).clamp(0.0, listPosition.maxScrollExtent),
+        );
+        await tester.pump();
+      }
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> enterRequiredHostFields(WidgetTester tester) async {
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Display name'),
+        'Forward Host',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Host or IP'),
+        'bastion.example.com',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'),
+        'secret',
+      );
+    }
+
+    testWidgets('adds an enabled SOCKS port forward', (tester) async {
+      SavedHost? savedHost;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  savedHost = await Navigator.of(context).push<SavedHost>(
+                    MaterialPageRoute(builder: (_) => const HostFormPage()),
+                  );
+                },
+                child: const Text('Open form'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open form'));
+      await tester.pumpAndSettle();
+      await enterRequiredHostFields(tester);
+      await scrollToAndTap(tester, find.text('Add port forward'));
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Name'),
+        'Dev SOCKS',
+      );
+      await tester.tap(find.text('Local').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SOCKS').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Destination host'), findsNothing);
+      expect(find.text('Destination port'), findsNothing);
+
+      await tester.tap(find.text('Save rule'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Dev SOCKS • SOCKS'), findsOneWidget);
+      expect(find.text('SOCKS on 127.0.0.1:1080'), findsOneWidget);
+
+      await scrollToAndTap(tester, find.text('Add machine'));
+
+      expect(savedHost, isNotNull);
+      expect(savedHost!.portForwards, hasLength(1));
+      final rule = savedHost!.portForwards.single;
+      expect(rule.name, 'Dev SOCKS');
+      expect(rule.mode, PortForwardMode.dynamic);
+      expect(rule.enabled, isTrue);
+      expect(rule.bindHost, '127.0.0.1');
+      expect(rule.bindPort, 1080);
+      expect(rule.destinationHost, isEmpty);
+      expect(rule.destinationPort, isNull);
+    });
+
+    testWidgets('blocks an invalid local port forward', (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: HostFormPage()));
+      await tester.pumpAndSettle();
+
+      await scrollToAndTap(tester, find.text('Add port forward'));
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Bind port'),
+        '0',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Destination host'),
+        '',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Destination port'),
+        '0',
+      );
+
+      await tester.tap(find.text('Save rule'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add port forward'), findsWidgets);
+      expect(find.text('Save rule'), findsOneWidget);
+      expect(find.text('Required'), findsOneWidget);
+      expect(find.text('1-65535'), findsNWidgets(2));
+      expect(find.text('127.0.0.1:0 -> :0'), findsNothing);
     });
   });
 

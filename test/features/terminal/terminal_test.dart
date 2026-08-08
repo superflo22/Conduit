@@ -13,15 +13,18 @@ import 'package:conduit/features/terminal/data/ssh_client_factory.dart';
 import 'package:conduit/features/terminal/data/ssh_error_formatter.dart';
 import 'package:conduit/features/terminal/domain/host_key_prompt.dart';
 import 'package:conduit/features/terminal/domain/host_key_verifier.dart';
+import 'package:conduit/features/terminal/domain/port_forward_runtime.dart';
 import 'package:conduit/features/terminal/domain/security_key_interaction.dart';
 import 'package:conduit/features/terminal/presentation/host_key_prompt_coordinator.dart';
 import 'package:conduit/features/terminal/presentation/terminal_keyboard_bar.dart';
 import 'package:conduit/features/terminal/presentation/terminal_keyboard_controller.dart';
 import 'package:conduit/features/terminal/presentation/terminal_session_controller.dart';
+import 'package:conduit/features/terminal/presentation/terminal_workspace_controller.dart';
 import 'package:conduit/features/terminal/presentation/widgets/terminal_surface.dart';
 import 'package:conduit_vt/conduit_vt.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dartssh2/src/ssh_message.dart';
 import 'package:fido2/fido2_client.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
@@ -32,6 +35,66 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/test_doubles.dart';
 
 void main() {
+  group('PortForwardRuntime', () {
+    test(
+      'applies enabled rules and exposes running status by stable id',
+      () async {
+        final runtime = FakePortForwardRuntime();
+        final localRule = portForwardRule('local-rule');
+        final dynamicRule = portForwardRule(
+          'dynamic-rule',
+          mode: PortForwardMode.dynamic,
+          bindPort: 1080,
+        );
+
+        await runtime.apply([localRule, dynamicRule]);
+
+        expect(runtime.appliedRuleIds, [
+          ['local-rule', 'dynamic-rule'],
+        ]);
+        expect(
+          runtime.statusFor('local-rule'),
+          const PortForwardRuntimeStatus.running(),
+        );
+        expect(
+          runtime.statusesByRuleId['dynamic-rule'],
+          const PortForwardRuntimeStatus.running(),
+        );
+      },
+    );
+
+    test('stopAll is idempotent and leaves known rules stopped', () async {
+      final runtime = FakePortForwardRuntime();
+
+      await runtime.apply([portForwardRule('local-rule')]);
+      await runtime.stopAll();
+      await runtime.stopAll();
+
+      expect(runtime.stopAllCalls, 2);
+      expect(
+        runtime.statusFor('local-rule'),
+        const PortForwardRuntimeStatus.stopped(),
+      );
+      expect(
+        runtime.statusFor('missing-rule'),
+        const PortForwardRuntimeStatus.stopped(),
+      );
+    });
+
+    test('stores failed status and message by rule id', () async {
+      final runtime = FakePortForwardRuntime();
+      runtime.failuresByRuleId['local-rule'] = 'bind failed';
+
+      await runtime.apply([portForwardRule('local-rule')]);
+
+      expect(
+        runtime.statusFor('local-rule'),
+        const PortForwardRuntimeStatus.failed('bind failed'),
+      );
+      expect(runtime.statusFor('local-rule').message, 'bind failed');
+    });
+  });
+
   group('TerminalSessionController', () {
     test('builds quoted tmux startup command when enabled', () {
       final controller = TerminalSessionController(
@@ -121,6 +184,148 @@ void main() {
       expect(controller.status, TerminalConnectionStatus.connected);
 
       controller.dispose();
+    });
+
+    test(
+      'applies edited port forward rules to connected session without reconnecting',
+      () async {
+        final runtime = FakePortForwardRuntime();
+        final session = TrackableForwardingTerminalSession(runtime);
+        final repository = ImmediateTerminalRepository(session);
+        final controller = TerminalSessionController(
+          host: buildHost('forward-live'),
+          repository: repository,
+        );
+        addTearDown(controller.dispose);
+
+        await controller.connect();
+        await controller.applyUpdatedHost(
+          buildHost(
+            'forward-live',
+          ).copyWith(portForwards: [portForwardRule('edited-rule')]),
+        );
+
+        expect(controller.status, TerminalConnectionStatus.connected);
+        expect(runtime.appliedRuleIds, [
+          ['edited-rule'],
+        ]);
+        expect(session.closeCount, 0);
+      },
+    );
+
+    test('close and dispose stop port forwards', () async {
+      final disconnectRuntime = FakePortForwardRuntime();
+      final disconnectSession = TrackableForwardingTerminalSession(
+        disconnectRuntime,
+      );
+      final disconnectController = TerminalSessionController(
+        host: buildHost('forward-disconnect'),
+        repository: ImmediateTerminalRepository(disconnectSession),
+      );
+
+      await disconnectController.connect();
+      await disconnectController.disconnect();
+
+      expect(disconnectRuntime.stopAllCalls, 1);
+
+      final disposeRuntime = FakePortForwardRuntime();
+      final disposeController = TerminalSessionController(
+        host: buildHost('forward-dispose'),
+        repository: ImmediateTerminalRepository(
+          TrackableForwardingTerminalSession(disposeRuntime),
+        ),
+      );
+
+      await disposeController.connect();
+      disposeController.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(disposeRuntime.stopAllCalls, 1);
+    });
+
+    test('non-forward-capable sessions ignore updated port forwards', () async {
+      final session = TrackableTerminalSession();
+      final controller = TerminalSessionController(
+        host: buildHost('non-forward'),
+        repository: ImmediateTerminalRepository(session),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.connect();
+      await controller.applyUpdatedHost(
+        buildHost(
+          'non-forward',
+        ).copyWith(portForwards: [portForwardRule('ignored-rule')]),
+      );
+
+      expect(controller.status, TerminalConnectionStatus.connected);
+      expect(controller.host.portForwards, hasLength(1));
+      expect(session.closeCount, 0);
+    });
+
+    test(
+      'exposes live port forward statuses from connected sessions',
+      () async {
+        final runtime = FakePortForwardRuntime();
+        runtime.failuresByRuleId['failed-rule'] = 'bind failed';
+        final controller = TerminalSessionController(
+          host: buildHost('forward-status'),
+          repository: ImmediateTerminalRepository(
+            TrackableForwardingTerminalSession(runtime),
+          ),
+        );
+        addTearDown(controller.dispose);
+
+        await controller.connect();
+        await controller.applyUpdatedHost(
+          buildHost('forward-status').copyWith(
+            portForwards: [
+              portForwardRule('running-rule'),
+              portForwardRule('failed-rule', bindPort: 9001),
+            ],
+          ),
+        );
+
+        expect(
+          controller.portForwardStatusFor('running-rule'),
+          const PortForwardRuntimeStatus.running(),
+        );
+        expect(
+          controller.portForwardStatusesByRuleId['failed-rule'],
+          const PortForwardRuntimeStatus.failed('bind failed'),
+        );
+        expect(
+          controller.portForwardStatusFor('missing-rule'),
+          const PortForwardRuntimeStatus.stopped(),
+        );
+      },
+    );
+
+    test('workspace exposes statuses for live host sessions', () async {
+      final runtime = FakePortForwardRuntime();
+      final workspace = TerminalWorkspaceController(
+        ImmediateTerminalRepository(
+          TrackableForwardingTerminalSession(runtime),
+        ),
+      );
+      final session = workspace.open(buildHost('workspace-forward'));
+      addTearDown(workspace.dispose);
+
+      await session.connect();
+      await workspace.applyUpdatedHost(
+        buildHost(
+          'workspace-forward',
+        ).copyWith(portForwards: [portForwardRule('workspace-rule')]),
+      );
+
+      expect(
+        workspace.portForwardStatusesForHost('workspace-forward'),
+        containsPair(
+          'workspace-rule',
+          const PortForwardRuntimeStatus.running(),
+        ),
+      );
+      expect(workspace.portForwardStatusesForHost('missing-host'), isEmpty);
     });
 
     test('keeps predictive overlays until confirmed output arrives', () async {
@@ -1819,7 +2024,7 @@ void main() {
       );
     });
 
-    test('no handler for openkeychain auth', () async {
+    test('attaches key-pair agent for openkeychain auth', () async {
       final factory = SshClientFactory(
         NoopVerifier(),
         openKeychainSshAuthService: FakeOpenKeychainSshAuthService(),
@@ -1832,7 +2037,91 @@ void main() {
         await factory.agentHandlerForTesting(
           _openKeychainHost().copyWith(forwardAgent: true),
         ),
-        isNull,
+        isA<SSHKeyPairAgent>(),
+      );
+    });
+
+    test('no handler for openkeychain auth when forwarding disabled', () async {
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: FakeOpenKeychainSshAuthService(),
+      );
+      expect(
+        await factory.identitiesForTesting(_openKeychainHost()),
+        hasLength(1),
+      );
+      expect(await factory.agentHandlerForTesting(_openKeychainHost()), isNull);
+    });
+
+    test('openkeychain agent sign request signs through service', () async {
+      final signature = _sshSignatureBlob(
+        _keyType,
+        Uint8List.fromList(<int>[9, 8, 7]),
+      );
+      final service = FakeOpenKeychainSshAuthService(signature: signature);
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+      final identity = (await factory.identitiesForTesting(
+        _openKeychainHost(),
+      ))!.single;
+      final agent = SSHKeyPairAgent(<SSHKeyPair>[identity]);
+      final challenge = Uint8List.fromList(<int>[0, 1, 2, 250, 255]);
+
+      final identitiesResponse = await agent.handleRequest(
+        _buildAgentRequestIdentities(),
+      );
+      final identitiesReader = SSHMessageReader(identitiesResponse);
+      expect(identitiesReader.readUint8(), SSHAgentProtocol.identitiesAnswer);
+      expect(identitiesReader.readUint32(), 1);
+      expect(identitiesReader.readString(), identity.toPublicKey().encode());
+
+      final signResponse = await agent.handleRequest(
+        _buildAgentSignRequest(identity, challenge),
+      );
+      final signReader = SSHMessageReader(signResponse);
+
+      expect(signReader.readUint8(), SSHAgentProtocol.signResponse);
+      expect(signReader.readString(), orderedEquals(signature));
+      expect(service.signCalls, 1);
+      expect(service.lastSignedKeyId, 'openpgp-key-id');
+      expect(service.lastChallenge, orderedEquals(challenge));
+    });
+
+    test('openkeychain agent sign failure keeps guidance', () async {
+      final service = FakeOpenKeychainSshAuthService(
+        signFailure: const OpenKeychainSshAuthException(
+          code: OpenKeychainSshAuthException.openKeychainErrorCode,
+          message: 'OpenKeychain signing failed.',
+        ),
+      );
+      final factory = SshClientFactory(
+        NoopVerifier(),
+        openKeychainSshAuthService: service,
+      );
+      final identity = (await factory.identitiesForTesting(
+        _openKeychainHost(),
+      ))!.single;
+      final agent = SSHKeyPairAgent(<SSHKeyPair>[identity]);
+      final challenge = Uint8List.fromList(<int>[7, 8, 9]);
+
+      final Object error;
+      try {
+        await agent.handleRequest(_buildAgentSignRequest(identity, challenge));
+        fail('Expected OpenKeychain agent signing to fail.');
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error, isA<AppFailure>());
+      expect(service.signCalls, 1);
+      expect(service.lastSignedKeyId, isNull);
+      expect(service.lastChallenge, isNull);
+      expect(
+        describeSshConnectionError(error),
+        'OpenKeychain could not complete SSH authentication. Open '
+        'OpenKeychain, check the selected key, and try again.',
       );
     });
   });
@@ -2079,6 +2368,21 @@ SavedHost _openKeychainHost({String? keyId, String? publicKey}) {
 Uint8List _decodeOpenKeychainPublicKeyFixture() {
   final fields = _openSshPublicKeyFixture.split(RegExp(r'\s+'));
   return base64Decode(fields[1]);
+}
+
+Uint8List _buildAgentRequestIdentities() {
+  final writer = SSHMessageWriter()
+    ..writeUint8(SSHAgentProtocol.requestIdentities);
+  return writer.takeBytes();
+}
+
+Uint8List _buildAgentSignRequest(SSHKeyPair identity, Uint8List data) {
+  final writer = SSHMessageWriter()
+    ..writeUint8(SSHAgentProtocol.signRequest)
+    ..writeString(identity.toPublicKey().encode())
+    ..writeString(data)
+    ..writeUint32(0);
+  return writer.takeBytes();
 }
 
 Uint8List _sshSignatureBlob(String type, Uint8List signature) {
