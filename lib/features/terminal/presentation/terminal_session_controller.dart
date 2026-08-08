@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:conduit/core/app_failure.dart';
 import 'package:conduit/features/hosts/domain/saved_host.dart';
 import 'package:conduit/features/terminal/domain/network_connectivity.dart';
+import 'package:conduit/features/terminal/domain/port_forward_runtime.dart';
 import 'package:conduit/features/terminal/domain/predictive_echo.dart';
 import 'package:conduit/features/terminal/domain/predictive_terminal_session.dart';
 import 'package:conduit/features/terminal/domain/roaming_terminal_session.dart';
@@ -35,7 +36,7 @@ class TerminalSessionController extends ChangeNotifier {
     _configureTerminal();
   }
 
-  final SavedHost host;
+  SavedHost host;
   final SshTerminalRepository repository;
   final NetworkConnectivity? connectivity;
   final TerminalKeyboardController keyboard;
@@ -70,6 +71,22 @@ class TerminalSessionController extends ChangeNotifier {
   bool get isConnected => _status == TerminalConnectionStatus.connected;
   bool get predictiveEchoEnabled => _predictiveEchoEnabled;
   Listenable get terminalPaintListenable => _terminalPaintNotifier;
+
+  Map<String, PortForwardRuntimeStatus> get portForwardStatusesByRuleId {
+    final session = _session;
+    if (session case final PortForwardStatusTerminalSession forwardingSession) {
+      return forwardingSession.portForwardStatusesByRuleId;
+    }
+    return const <String, PortForwardRuntimeStatus>{};
+  }
+
+  PortForwardRuntimeStatus portForwardStatusFor(String ruleId) {
+    final session = _session;
+    if (session case final PortForwardStatusTerminalSession forwardingSession) {
+      return forwardingSession.portForwardStatusFor(ruleId);
+    }
+    return const PortForwardRuntimeStatus.stopped();
+  }
 
   List<TerminalCellOverlay> get overlays {
     if (!_predictiveEchoEnabled) {
@@ -248,6 +265,30 @@ class TerminalSessionController extends ChangeNotifier {
         notifyListeners();
       }
       _disconnecting = false;
+    }
+  }
+
+  Future<void> applyUpdatedHost(SavedHost updatedHost) async {
+    if (updatedHost.id != host.id) {
+      return;
+    }
+
+    host = updatedHost;
+    final session = _session;
+    if (session case final PortForwardTerminalSession forwardingSession
+        when _status == TerminalConnectionStatus.connected) {
+      try {
+        // Mosh and local shell sessions do not expose this SSH-only capability;
+        // their saved rules stay editable but are not applied to the live session.
+        await forwardingSession.applyPortForwards(updatedHost.portForwards);
+      } catch (error) {
+        if (!_disposed && _status == TerminalConnectionStatus.connected) {
+          terminal.write('\r\nPort forward update failed: $error\r\n');
+        }
+      }
+    }
+    if (!_disposed) {
+      notifyListeners();
     }
   }
 
@@ -432,7 +473,9 @@ class TerminalSessionController extends ChangeNotifier {
   }
 
   void forceResize() {
-    if (_session == null || _status != TerminalConnectionStatus.connected) return;
+    if (_session == null || _status != TerminalConnectionStatus.connected) {
+      return;
+    }
     _pendingColumns = terminal.viewWidth;
     _pendingRows = terminal.viewHeight;
     _resizeTimer?.cancel();

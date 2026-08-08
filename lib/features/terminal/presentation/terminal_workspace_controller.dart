@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:conduit/features/hosts/domain/saved_host.dart';
 import 'package:conduit/features/terminal/domain/network_connectivity.dart';
+import 'package:conduit/features/terminal/domain/port_forward_runtime.dart';
 import 'package:conduit/features/terminal/domain/ssh_terminal_repository.dart';
 import 'package:conduit/features/terminal/presentation/terminal_session_controller.dart';
 import 'package:flutter/foundation.dart';
@@ -36,6 +37,17 @@ class TerminalWorkspaceController extends ChangeNotifier {
 
   bool get hasLiveSessions => liveSessionCount > 0;
 
+  Map<String, PortForwardRuntimeStatus> portForwardStatusesForHost(
+    String hostId,
+  ) {
+    for (final session in _sessions) {
+      if (session.host.id == hostId) {
+        return session.portForwardStatusesByRuleId;
+      }
+    }
+    return const <String, PortForwardRuntimeStatus>{};
+  }
+
   TerminalSessionController open(SavedHost host) {
     final existingIndex = _sessions.indexWhere(
       (session) => session.host.id == host.id,
@@ -66,6 +78,17 @@ class TerminalWorkspaceController extends ChangeNotifier {
     }
     _activeIndex = index;
     notifyListeners();
+  }
+
+  Future<bool> applyUpdatedHost(SavedHost updatedHost) async {
+    for (final session in _sessions) {
+      if (session.host.id == updatedHost.id) {
+        await session.applyUpdatedHost(updatedHost);
+        notifyListeners();
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> close(TerminalSessionController session) async {

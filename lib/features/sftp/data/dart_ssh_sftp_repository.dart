@@ -20,6 +20,8 @@ class DartSshSftpRepository implements SftpRepository {
   Future<SftpSession> connect(SavedHost host) async {
     SSHClient? client;
     try {
+      // SFTP uses its own SSH connection, so terminal-session port forwards are
+      // intentionally not shared with file-browser operations.
       client = await _clientFactory.connect(host);
 
       final sftp = await client.sftp();

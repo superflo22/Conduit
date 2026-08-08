@@ -2,9 +2,11 @@ import 'dart:typed_data';
 
 import 'package:conduit/core/app_failure.dart';
 import 'package:conduit/features/hosts/domain/saved_host.dart';
+import 'package:conduit/features/terminal/data/dart_ssh_port_forward_runtime.dart';
 import 'package:conduit/features/terminal/data/ssh_client_factory.dart';
 import 'package:conduit/features/terminal/data/ssh_error_formatter.dart';
 import 'package:conduit/features/terminal/domain/host_key_verifier.dart';
+import 'package:conduit/features/terminal/domain/port_forward_runtime.dart';
 import 'package:conduit/features/terminal/domain/ssh_terminal_repository.dart';
 import 'package:conduit/features/terminal/domain/ssh_terminal_session.dart';
 import 'package:dartssh2/dartssh2.dart';
@@ -31,7 +33,15 @@ class DartSshTerminalRepository implements SshTerminalRepository {
         pty: SSHPtyConfig(width: columns, height: rows),
       );
 
-      return DartSshTerminalSession(client: client, shell: shell);
+      final session = DartSshTerminalSession(
+        client: client,
+        shell: shell,
+        portForwardRuntime: DartSshPortForwardRuntime(
+          DartSshPortForwardClientAdapter(client),
+        ),
+      );
+      await session.applyPortForwards(host.portForwards);
+      return session;
     } catch (error) {
       client?.close();
       throw AppFailure(
@@ -42,11 +52,20 @@ class DartSshTerminalRepository implements SshTerminalRepository {
   }
 }
 
-class DartSshTerminalSession implements SshTerminalSession {
-  DartSshTerminalSession({required this.client, required this.shell});
+class DartSshTerminalSession
+    implements
+        SshTerminalSession,
+        PortForwardTerminalSession,
+        PortForwardStatusTerminalSession {
+  DartSshTerminalSession({
+    required this.client,
+    required this.shell,
+    required this._portForwardRuntime,
+  });
 
   final SSHClient client;
   final SSHSession shell;
+  final PortForwardRuntime _portForwardRuntime;
   bool _closed = false;
 
   @override
@@ -77,14 +96,37 @@ class DartSshTerminalSession implements SshTerminalSession {
   }
 
   @override
+  Future<void> applyPortForwards(List<PortForwardRule> rules) {
+    if (_closed) {
+      return Future<void>.value();
+    }
+
+    return _portForwardRuntime.apply(rules);
+  }
+
+  @override
+  Map<String, PortForwardRuntimeStatus> get portForwardStatusesByRuleId {
+    return _portForwardRuntime.statusesByRuleId;
+  }
+
+  @override
+  PortForwardRuntimeStatus portForwardStatusFor(String ruleId) {
+    return _portForwardRuntime.statusFor(ruleId);
+  }
+
+  @override
   Future<void> close() async {
     if (_closed) {
       return;
     }
 
     _closed = true;
-    shell.close();
-    client.close();
-    await client.done;
+    try {
+      await _portForwardRuntime.stopAll();
+    } finally {
+      shell.close();
+      client.close();
+      await client.done;
+    }
   }
 }
