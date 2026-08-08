@@ -535,6 +535,494 @@ class _OpenKeychainSelectedKey extends StatelessWidget {
   return (algorithm: algorithm, comment: comment);
 }
 
+class HostPortForwardSection extends StatelessWidget {
+  const HostPortForwardSection({
+    required this.rules,
+    required this.onAdd,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onEnabledChanged,
+    super.key,
+  });
+
+  final List<PortForwardRule> rules;
+  final VoidCallback onAdd;
+  final ValueChanged<PortForwardRule> onEdit;
+  final ValueChanged<PortForwardRule> onDelete;
+  final void Function(PortForwardRule rule, bool enabled) onEnabledChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return HostFormSectionCard(
+      icon: Icons.route_rounded,
+      title: 'Port forwards',
+      caption: 'Persistent SSH tunnels opened with this host.',
+      children: [
+        Text(
+          'Add local, remote, or SOCKS rules that should be remembered for '
+          'this machine.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+            height: 1.25,
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (rules.isEmpty)
+          _PortForwardEmptyState()
+        else
+          for (var index = 0; index < rules.length; index++) ...[
+            if (index > 0) const SizedBox(height: 8),
+            _PortForwardRuleCard(
+              rule: rules[index],
+              onEdit: () => onEdit(rules[index]),
+              onDelete: () => onDelete(rules[index]),
+              onEnabledChanged: (enabled) =>
+                  onEnabledChanged(rules[index], enabled),
+            ),
+          ],
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: onAdd,
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('Add port forward'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<PortForwardRule?> showHostPortForwardRuleDialog({
+  required BuildContext context,
+  required PortForwardRule defaults,
+  PortForwardRule? initialRule,
+}) {
+  return showDialog<PortForwardRule>(
+    context: context,
+    builder: (context) => _PortForwardRuleDialog(
+      initialRule: initialRule ?? defaults,
+      editing: initialRule != null,
+    ),
+  );
+}
+
+class _PortForwardEmptyState extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.alt_route_rounded,
+            size: 18,
+            color: colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'No persistent port forwards yet.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PortForwardRuleCard extends StatelessWidget {
+  const _PortForwardRuleCard({
+    required this.rule,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onEnabledChanged,
+  });
+
+  final PortForwardRule rule;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final ValueChanged<bool> onEnabledChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: rule.enabled
+            ? Color.alphaBlend(
+                colorScheme.primary.withValues(alpha: 0.06),
+                colorScheme.surface,
+              )
+            : colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Color.alphaBlend(
+                colorScheme.primary.withValues(alpha: 0.12),
+                colorScheme.surface,
+              ),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(
+              _portForwardModeIcon(rule.mode),
+              size: 17,
+              color: colorScheme.primary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _portForwardRuleTitle(rule),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _portForwardEndpointSummary(rule),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Switch(value: rule.enabled, onChanged: onEnabledChanged),
+          IconButton(
+            tooltip: 'Edit port forward',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: onEdit,
+          ),
+          IconButton(
+            tooltip: 'Delete port forward',
+            icon: const Icon(Icons.delete_outline_rounded),
+            onPressed: onDelete,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PortForwardRuleDialog extends StatefulWidget {
+  const _PortForwardRuleDialog({
+    required this.initialRule,
+    required this.editing,
+  });
+
+  final PortForwardRule initialRule;
+  final bool editing;
+
+  @override
+  State<_PortForwardRuleDialog> createState() => _PortForwardRuleDialogState();
+}
+
+class _PortForwardRuleDialogState extends State<_PortForwardRuleDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameController;
+  late final TextEditingController _bindHostController;
+  late final TextEditingController _bindPortController;
+  late final TextEditingController _destinationHostController;
+  late final TextEditingController _destinationPortController;
+  late PortForwardMode _mode;
+  late bool _enabled;
+
+  bool get _usesDestination => _mode != PortForwardMode.dynamic;
+
+  @override
+  void initState() {
+    super.initState();
+    final rule = widget.initialRule;
+    _mode = rule.mode;
+    _enabled = rule.enabled;
+    _nameController = TextEditingController(text: rule.name);
+    _bindHostController = TextEditingController(text: rule.bindHost)
+      ..addListener(_refreshExposureWarning);
+    _bindPortController = TextEditingController(text: rule.bindPort.toString());
+    _destinationHostController = TextEditingController(
+      text: rule.destinationHost,
+    );
+    _destinationPortController = TextEditingController(
+      text: rule.destinationPort?.toString() ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _bindHostController.dispose();
+    _bindPortController.dispose();
+    _destinationHostController.dispose();
+    _destinationPortController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final showsExposureWarning = _bindHostExposesNetwork(
+      _bindHostController.text,
+    );
+    return AlertDialog(
+      title: Text(widget.editing ? 'Edit port forward' : 'Add port forward'),
+      content: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<PortForwardMode>(
+                initialValue: _mode,
+                decoration: const InputDecoration(
+                  labelText: 'Mode',
+                  prefixIcon: Icon(Icons.alt_route_rounded),
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: PortForwardMode.local,
+                    child: Text('Local'),
+                  ),
+                  DropdownMenuItem(
+                    value: PortForwardMode.remote,
+                    child: Text('Remote'),
+                  ),
+                  DropdownMenuItem(
+                    value: PortForwardMode.dynamic,
+                    child: Text('SOCKS'),
+                  ),
+                ],
+                onChanged: (mode) {
+                  if (mode == null) return;
+                  setState(() {
+                    _mode = mode;
+                    if (mode == PortForwardMode.remote) {
+                      _destinationHostController.text = 'localhost';
+                      _destinationPortController.text = '22';
+                    } else if (mode == PortForwardMode.dynamic) {
+                      _bindPortController.text = '1080';
+                    }
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  hintText: 'Optional label',
+                  prefixIcon: Icon(Icons.label_outline_rounded),
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _bindHostController,
+                decoration: const InputDecoration(
+                  labelText: 'Bind host',
+                  hintText: '127.0.0.1',
+                  prefixIcon: Icon(Icons.public_rounded),
+                ),
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: TextInputAction.next,
+                validator: _required,
+              ),
+              if (showsExposureWarning) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Binding to this address can expose the forwarded service '
+                  'to other machines.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.error,
+                    height: 1.25,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _bindPortController,
+                decoration: const InputDecoration(
+                  labelText: 'Bind port',
+                  hintText: '8080',
+                  prefixIcon: Icon(Icons.numbers_rounded),
+                ),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                textInputAction: _usesDestination
+                    ? TextInputAction.next
+                    : TextInputAction.done,
+                validator: _port,
+              ),
+              if (_usesDestination) ...[
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _destinationHostController,
+                  decoration: const InputDecoration(
+                    labelText: 'Destination host',
+                    hintText: 'localhost',
+                    prefixIcon: Icon(Icons.lan_outlined),
+                  ),
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textInputAction: TextInputAction.next,
+                  validator: _required,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _destinationPortController,
+                  decoration: const InputDecoration(
+                    labelText: 'Destination port',
+                    hintText: '22',
+                    prefixIcon: Icon(Icons.numbers_outlined),
+                  ),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  textInputAction: TextInputAction.done,
+                  validator: _port,
+                ),
+              ] else ...[
+                const SizedBox(height: 8),
+                Text(
+                  'SOCKS forwards route each request dynamically, so no '
+                  'destination host or port is needed.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    height: 1.25,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Enabled'),
+                subtitle: const Text('Open this rule when connecting.'),
+                value: _enabled,
+                onChanged: (enabled) => setState(() => _enabled = enabled),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save rule')),
+      ],
+    );
+  }
+
+  void _refreshExposureWarning() {
+    if (mounted) setState(() {});
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.of(context).pop(
+      PortForwardRule(
+        id: widget.initialRule.id,
+        name: _nameController.text.trim(),
+        mode: _mode,
+        enabled: _enabled,
+        bindHost: _bindHostController.text.trim(),
+        bindPort: int.parse(_bindPortController.text),
+        destinationHost: _usesDestination
+            ? _destinationHostController.text.trim()
+            : '',
+        destinationPort: _usesDestination
+            ? int.parse(_destinationPortController.text)
+            : null,
+      ),
+    );
+  }
+
+  String? _required(String? value) {
+    if (value == null || value.trim().isEmpty) return 'Required';
+    return null;
+  }
+
+  String? _port(String? value) {
+    final port = int.tryParse(value ?? '');
+    if (port == null || port < 1 || port > 65535) return '1-65535';
+    return null;
+  }
+}
+
+String _portForwardRuleTitle(PortForwardRule rule) {
+  final name = rule.name.trim();
+  final mode = _portForwardModeLabel(rule.mode);
+  return name.isEmpty ? mode : '$name • $mode';
+}
+
+String _portForwardEndpointSummary(PortForwardRule rule) {
+  final bind = '${rule.bindHost}:${rule.bindPort}';
+  return switch (rule.mode) {
+    PortForwardMode.local =>
+      '$bind -> ${rule.destinationHost}:${rule.destinationPort}',
+    PortForwardMode.remote =>
+      '$bind <- ${rule.destinationHost}:${rule.destinationPort}',
+    PortForwardMode.dynamic => 'SOCKS on $bind',
+  };
+}
+
+String _portForwardModeLabel(PortForwardMode mode) {
+  return switch (mode) {
+    PortForwardMode.local => 'Local',
+    PortForwardMode.remote => 'Remote',
+    PortForwardMode.dynamic => 'SOCKS',
+  };
+}
+
+IconData _portForwardModeIcon(PortForwardMode mode) {
+  return switch (mode) {
+    PortForwardMode.local => Icons.call_made_rounded,
+    PortForwardMode.remote => Icons.call_received_rounded,
+    PortForwardMode.dynamic => Icons.hub_outlined,
+  };
+}
+
+bool _bindHostExposesNetwork(String value) {
+  final normalized = value.trim().toLowerCase();
+  if (normalized.isEmpty) return false;
+  return normalized != 'localhost' &&
+      normalized != '127.0.0.1' &&
+      normalized != '::1';
+}
+
 class HostAdvancedSection extends StatelessWidget {
   const HostAdvancedSection({
     required this.tags,

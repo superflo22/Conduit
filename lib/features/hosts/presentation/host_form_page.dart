@@ -55,6 +55,7 @@ class _HostFormPageState extends State<HostFormPage> {
   );
   final _tmuxStartDirectoryController = TextEditingController();
   final FocusNode _tagFocusNode = FocusNode();
+  final _authenticationSectionKey = GlobalKey();
   SshAuthMethod _authMethod = SshAuthMethod.password;
   bool _showPassword = false;
   bool _showPassphrase = false;
@@ -66,6 +67,7 @@ class _HostFormPageState extends State<HostFormPage> {
   TmuxPrefixKey _tmuxPrefixKey = defaultTmuxPrefixKey;
   List<String> _tags = const [];
   List<HardwareKeyEntry> _hardwareKeys = const [];
+  List<PortForwardRule> _portForwards = const [];
   final _hardwareKeyInspections = <String, SshKeyInspection>{};
   String? _hardwareKeysError;
   String _openKeychainKeyId = '';
@@ -104,6 +106,7 @@ class _HostFormPageState extends State<HostFormPage> {
       _privateKeyController.text = host.privateKey;
       _passphraseController.text = host.passphrase;
       _tags = List<String>.from(host.tags);
+      _portForwards = List<PortForwardRule>.from(host.portForwards);
       _hardwareKeys = List<HardwareKeyEntry>.from(
         host.authMethod == SshAuthMethod.hardwareKey
             ? host.effectiveHardwareKeys
@@ -267,6 +270,92 @@ class _HostFormPageState extends State<HostFormPage> {
     });
   }
 
+  Future<void> _addPortForward() async {
+    final rule = await showHostPortForwardRuleDialog(
+      context: context,
+      defaults: _defaultPortForwardRule(),
+    );
+    if (rule == null || !mounted) return;
+    setState(() => _portForwards = [..._portForwards, rule]);
+  }
+
+  Future<void> _editPortForward(PortForwardRule rule) async {
+    final updated = await showHostPortForwardRuleDialog(
+      context: context,
+      initialRule: rule,
+      defaults: _defaultPortForwardRule(id: rule.id),
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      _portForwards = [
+        for (final current in _portForwards)
+          if (current.id == rule.id) updated else current,
+      ];
+    });
+  }
+
+  void _deletePortForward(PortForwardRule rule) {
+    setState(() {
+      _portForwards = [
+        for (final current in _portForwards)
+          if (current.id != rule.id) current,
+      ];
+    });
+  }
+
+  void _setPortForwardEnabled(PortForwardRule rule, bool enabled) {
+    setState(() {
+      _portForwards = [
+        for (final current in _portForwards)
+          if (current.id == rule.id)
+            PortForwardRule(
+              id: current.id,
+              name: current.name,
+              mode: current.mode,
+              enabled: enabled,
+              bindHost: current.bindHost,
+              bindPort: current.bindPort,
+              destinationHost: current.destinationHost,
+              destinationPort: current.destinationPort,
+            )
+          else
+            current,
+      ];
+    });
+  }
+
+  PortForwardRule _defaultPortForwardRule({String? id}) {
+    return PortForwardRule(
+      id: id ?? const Uuid().v4(),
+      name: '',
+      mode: PortForwardMode.local,
+      enabled: true,
+      bindHost: '127.0.0.1',
+      bindPort: 8080,
+      destinationHost: _defaultForwardDestinationHost(),
+      destinationPort: _defaultForwardDestinationPort(),
+    );
+  }
+
+  String _defaultForwardDestinationHost() {
+    final savedHost = widget.host?.host.trim() ?? '';
+    if (savedHost.isNotEmpty) return savedHost;
+    final typedHost = _hostController.text.trim();
+    return typedHost.isEmpty ? 'localhost' : typedHost;
+  }
+
+  int _defaultForwardDestinationPort() {
+    final savedPort = widget.host?.port;
+    if (savedPort != null && savedPort >= 1 && savedPort <= 65535) {
+      return savedPort;
+    }
+    final typedPort = int.tryParse(_portController.text.trim());
+    if (typedPort != null && typedPort >= 1 && typedPort <= 65535) {
+      return typedPort;
+    }
+    return 22;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -297,6 +386,7 @@ class _HostFormPageState extends State<HostFormPage> {
             ),
             const SizedBox(height: 14),
             HostAuthenticationSection(
+              key: _authenticationSectionKey,
               authMethod: _authMethod,
               passwordController: _passwordController,
               privateKeyController: _privateKeyController,
@@ -335,6 +425,14 @@ class _HostFormPageState extends State<HostFormPage> {
                   setState(() => _forwardAgent = value),
               onExternalAuthOfferKeyChanged: (value) =>
                   setState(() => _externalAuthOfferKey = value),
+            ),
+            const SizedBox(height: 14),
+            HostPortForwardSection(
+              rules: _portForwards,
+              onAdd: _addPortForward,
+              onEdit: _editPortForward,
+              onDelete: _deletePortForward,
+              onEnabledChanged: _setPortForwardEnabled,
             ),
             const SizedBox(height: 14),
             HostAdvancedSection(
@@ -762,6 +860,14 @@ class _HostFormPageState extends State<HostFormPage> {
       setState(() {
         _hardwareKeysError = 'Add at least one hardware key.';
       });
+      final authenticationContext = _authenticationSectionKey.currentContext;
+      if (authenticationContext == null) {
+        _showSnack('Add at least one hardware key.');
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          Scrollable.ensureVisible(authenticationContext);
+        });
+      }
       return;
     }
 
@@ -804,6 +910,7 @@ class _HostFormPageState extends State<HostFormPage> {
       hardwareKeys: _authMethod == SshAuthMethod.hardwareKey
           ? List<HardwareKeyEntry>.unmodifiable(_hardwareKeys)
           : const [],
+      portForwards: List<PortForwardRule>.unmodifiable(_portForwards),
       externalAuthOfferKey: _externalAuthOfferKey,
       openKeychainKeyId: _authMethod == SshAuthMethod.openKeychain
           ? _openKeychainKeyId

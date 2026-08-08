@@ -523,6 +523,7 @@ class _HostsPageState extends State<HostsPage> {
     );
     if (savedHost != null) {
       await widget.hostsController.upsert(savedHost);
+      await widget.workspaceController.applyUpdatedHost(savedHost);
     }
   }
 
