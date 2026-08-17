@@ -240,7 +240,6 @@ class SshClientFactory {
     List<SSHKeyPair>? identities,
   ) {
     if (host.authMethod == SshAuthMethod.external ||
-        host.authMethod == SshAuthMethod.openKeychain ||
         !host.forwardAgent ||
         identities == null ||
         identities.isEmpty) {
