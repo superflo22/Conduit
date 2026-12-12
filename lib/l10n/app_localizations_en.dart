@@ -341,6 +341,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Reuse a saved machine, or enter a one-off bastion below.';
 
   @override
+  String bastionSavedSettings(String method) {
+    return 'Uses this machine’s saved connection and authentication settings ($method). Its own bastion, Mosh and tmux options are ignored.';
+  }
+
+  @override
   String get bastionManual => 'Manual configuration';
 
   @override
@@ -869,7 +874,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hostFormForwardAgentHint =>
-      'Let hosts you connect to use this key to authenticate onward. Hardware keys prompt for a touch on each use.';
+      'Let this machine use your key to sign in to other hosts. Hardware-backed keys may ask for approval each time.';
 
   @override
   String get hostFormConnectionTimeout => 'Connection timeout';
@@ -1186,7 +1191,62 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get authHardwareKeyHint =>
-      'Use one or more security keys over USB or NFC.';
+      'Use OpenSSH FIDO security-key stubs over USB or NFC.';
+
+  @override
+  String get authOpenKeychain => 'OpenKeychain (YubiKey/OpenPGP)';
+
+  @override
+  String get authOpenKeychainHint =>
+      'Use Android-only OpenKeychain for OpenPGP/YubiKey SSH keys.';
+
+  @override
+  String get authOpenKeychainDetail =>
+      'Android OpenKeychain is available. Select an OpenPGP key, including one on a YubiKey. OpenKeychain signs SSH requests without sharing your private key with Conduit.';
+
+  @override
+  String get openKeychainChecking => 'Checking for OpenKeychain…';
+
+  @override
+  String get openKeychainSelect => 'Select key';
+
+  @override
+  String get openKeychainChange => 'Change key';
+
+  @override
+  String get openKeychainPublicKeyOnConnect =>
+      'SSH public key will be requested when connecting.';
+
+  @override
+  String get openKeychainRequired =>
+      'Select an OpenKeychain key before saving this host.';
+
+  @override
+  String get openKeychainUnavailable =>
+      'OpenKeychain SSH auth is only available on Android with OpenKeychain installed. Install OpenKeychain and try again.';
+
+  @override
+  String get openKeychainCancelled =>
+      'OpenKeychain key selection was cancelled.';
+
+  @override
+  String get openKeychainInvalidKey =>
+      'OpenKeychain received invalid key data. Select the key again.';
+
+  @override
+  String get openKeychainKeyError =>
+      'OpenKeychain could not select the key. Check the key in OpenKeychain and try again.';
+
+  @override
+  String get openKeychainPromptError =>
+      'OpenKeychain could not open the approval prompt. Unlock OpenKeychain and try again.';
+
+  @override
+  String get openKeychainInvalidResponse =>
+      'OpenKeychain returned an unexpected response. Select the key again.';
+
+  @override
+  String get openKeychainFailed => 'Could not access OpenKeychain. Try again.';
 
   @override
   String get authExternal => 'External';

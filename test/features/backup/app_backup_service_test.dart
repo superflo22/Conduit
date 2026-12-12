@@ -51,6 +51,44 @@ void main() {
     });
 
     test(
+      'public backups preserve OpenKeychain metadata without secrets',
+      () async {
+        final source = await _Fixture.create(empty: true);
+        source.hostsRepository.persisted = [
+          buildHost('openkeychain').copyWith(
+            authMethod: SshAuthMethod.openKeychain,
+            password: 'secret-password',
+            privateKey: 'private-key-material',
+            passphrase: 'private-key-passphrase',
+            openKeychainKeyId: 'openpgp-key-id',
+            openKeychainKeyDescription: 'Work OpenKeychain key',
+            openKeychainSshPublicKey: 'ssh-ed25519 AAAAopenkeychain',
+            forwardAgent: true,
+          ),
+        ];
+        await source.hostsController.load();
+
+        final bytes = await source.service.exportBackup(includeSecrets: false);
+        final exported = utf8.decode(bytes);
+        expect(exported, isNot(contains('secret-password')));
+        expect(exported, isNot(contains('private-key-material')));
+        expect(exported, isNot(contains('private-key-passphrase')));
+
+        final target = await _Fixture.create(empty: true);
+        await target.service.importBackup(bytes);
+        final imported = target.hostsRepository.persisted.single;
+        expect(imported.authMethod, SshAuthMethod.openKeychain);
+        expect(imported.openKeychainKeyId, 'openpgp-key-id');
+        expect(imported.openKeychainKeyDescription, 'Work OpenKeychain key');
+        expect(
+          imported.openKeychainSshPublicKey,
+          'ssh-ed25519 AAAAopenkeychain',
+        );
+        expect(imported.forwardAgent, isTrue);
+      },
+    );
+
+    test(
       'encrypts secret backups and imports them with the password',
       () async {
         final source = await _Fixture.create();

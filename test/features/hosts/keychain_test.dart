@@ -251,26 +251,26 @@ void main() {
       ),
     };
 
-    test('offers inline and referenced keys together', () {
+    test('offers inline and referenced keys together', () async {
       final factory = SshClientFactory(NoopVerifier(), resolveKey: keys.get);
-      final identities = factory.identitiesForTesting(
+      final identities = await factory.identitiesForTesting(
         _keyHost('h', pem: _pemA, keyIds: ['b']),
       );
       expect(identities, hasLength(2));
     });
 
-    test('uses only referenced keys when the machine stores none', () {
+    test('uses only referenced keys when the machine stores none', () async {
       final factory = SshClientFactory(NoopVerifier(), resolveKey: keys.get);
       expect(
-        factory.identitiesForTesting(_keyHost('h', keyIds: ['a', 'b'])),
+        await factory.identitiesForTesting(_keyHost('h', keyIds: ['a', 'b'])),
         hasLength(2),
       );
     });
 
-    test('explains a deleted saved key', () {
+    test('explains a deleted saved key', () async {
       final factory = SshClientFactory(NoopVerifier(), resolveKey: keys.get);
-      expect(
-        () => factory.identitiesForTesting(_keyHost('h', keyIds: ['gone'])),
+      await expectLater(
+        factory.identitiesForTesting(_keyHost('h', keyIds: ['gone'])),
         throwsA(isA<AppFailure>()),
       );
     });

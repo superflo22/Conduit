@@ -332,6 +332,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get bastionSourceHint => '复用已保存的机器，或在下方输入一次性的跳板机。';
 
   @override
+  String bastionSavedSettings(String method) {
+    return '使用这台机器已保存的连接和认证设置（$method），忽略其自身的跳板机、Mosh 和 tmux 设置。';
+  }
+
+  @override
   String get bastionManual => '手动配置';
 
   @override
@@ -829,7 +834,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get hostFormForwardAgent => '转发 SSH agent';
 
   @override
-  String get hostFormForwardAgentHint => '允许你连接的主机借用该密钥继续认证跳转。硬件密钥每次使用都需触碰确认。';
+  String get hostFormForwardAgentHint =>
+      '允许这台机器使用你的密钥登录其他主机。硬件保护的密钥每次使用时都可能需要你确认。';
 
   @override
   String get hostFormConnectionTimeout => '连接超时';
@@ -1119,7 +1125,57 @@ class AppLocalizationsZh extends AppLocalizations {
   String get authPrivateKeyHint => '使用 PEM 或 OpenSSH 私钥。';
 
   @override
-  String get authHardwareKeyHint => '通过 USB 或 NFC 使用一个或多个安全密钥。';
+  String get authHardwareKeyHint => '通过 USB 或 NFC 使用 OpenSSH FIDO 安全密钥存根。';
+
+  @override
+  String get authOpenKeychain => 'OpenKeychain（YubiKey/OpenPGP）';
+
+  @override
+  String get authOpenKeychainHint =>
+      '通过仅适用于 Android 的 OpenKeychain 使用 OpenPGP 或 YubiKey 密钥登录 SSH。';
+
+  @override
+  String get authOpenKeychainDetail =>
+      'Android 上的 OpenKeychain 可用。请选择一把 OpenPGP 密钥，也可以选择存放在 YubiKey 上的密钥。OpenKeychain 会为 SSH 请求签名，无需将私钥交给 Conduit。';
+
+  @override
+  String get openKeychainChecking => '正在检查 OpenKeychain 是否可用…';
+
+  @override
+  String get openKeychainSelect => '选择密钥';
+
+  @override
+  String get openKeychainChange => '更换密钥';
+
+  @override
+  String get openKeychainPublicKeyOnConnect => '将在连接时获取 SSH 公钥。';
+
+  @override
+  String get openKeychainRequired => '保存此主机前，请先选择一把 OpenKeychain 密钥。';
+
+  @override
+  String get openKeychainUnavailable =>
+      '只有安装了 OpenKeychain 的 Android 设备才能使用 OpenKeychain 进行 SSH 认证。请安装 OpenKeychain 后重试。';
+
+  @override
+  String get openKeychainCancelled => '已取消选择 OpenKeychain 密钥。';
+
+  @override
+  String get openKeychainInvalidKey => 'OpenKeychain 收到的密钥数据无效。请重新选择密钥。';
+
+  @override
+  String get openKeychainKeyError =>
+      'OpenKeychain 无法选择密钥。请在 OpenKeychain 中检查密钥后重试。';
+
+  @override
+  String get openKeychainPromptError =>
+      'OpenKeychain 无法打开授权提示。请解锁 OpenKeychain 后重试。';
+
+  @override
+  String get openKeychainInvalidResponse => 'OpenKeychain 返回了异常响应。请重新选择密钥。';
+
+  @override
+  String get openKeychainFailed => '无法访问 OpenKeychain。请重试。';
 
   @override
   String get authExternal => '外部';

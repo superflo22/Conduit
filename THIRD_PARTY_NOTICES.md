@@ -4,6 +4,9 @@ Conduit's own source code is licensed under Apache-2.0. This file covers
 third-party components that are redistributed with Android builds of Conduit and
 remain under their own licenses.
 
+Android builds include the [OpenKeychain SSH authentication API v5.7.1](https://github.com/open-keychain/open-keychain/tree/v5.7.1/sshauthentication-api)
+under the [Apache License 2.0](LICENSE). OpenKeychain itself is installed separately.
+
 Conduit release builds generate native binaries to provide the on-device local
 Arch Linux shell. They are placed in `android/app/src/main/jniLibs/arm64-v8a/`
 (renamed to `lib*.so` so Android packages and extracts them) and are built from

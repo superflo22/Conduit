@@ -12,6 +12,7 @@ import 'package:conduit/features/hosts/presentation/widgets/ssh_key_summary.dart
 import 'package:conduit/features/hosts/presentation/widgets/tag_editor.dart';
 import 'package:conduit/features/snippets/domain/terminal_snippet.dart';
 import 'package:conduit/features/snippets/presentation/snippet_editor.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -113,6 +114,12 @@ class HostAuthenticationSection extends StatelessWidget {
     required this.hardwareKeys,
     required this.hardwareKeyInspections,
     required this.hardwareKeysError,
+    required this.openKeychainKey,
+    required this.openKeychainAvailable,
+    required this.openKeychainBusy,
+    required this.openKeychainError,
+    required this.onSelectOpenKeychainKey,
+    required this.onClearOpenKeychainKey,
     required this.savedKeys,
     required this.selectedKeyIds,
     required this.onToggleSavedKey,
@@ -146,6 +153,12 @@ class HostAuthenticationSection extends StatelessWidget {
   final List<HardwareKeyEntry> hardwareKeys;
   final Map<String, SshKeyInspection> hardwareKeyInspections;
   final String? hardwareKeysError;
+  final OpenKeychainSshKeySelection? openKeychainKey;
+  final bool openKeychainAvailable;
+  final bool openKeychainBusy;
+  final String? openKeychainError;
+  final VoidCallback onSelectOpenKeychainKey;
+  final VoidCallback onClearOpenKeychainKey;
   final List<SavedKey> savedKeys;
   final List<String> selectedKeyIds;
   final void Function(SavedKey key, bool selected) onToggleSavedKey;
@@ -238,6 +251,15 @@ class HostAuthenticationSection extends StatelessWidget {
               ),
             ],
           ),
+        if (authMethod == SshAuthMethod.openKeychain)
+          _OpenKeychainKeyPanel(
+            selection: openKeychainKey,
+            available: openKeychainAvailable,
+            busy: openKeychainBusy,
+            error: openKeychainError,
+            onSelect: onSelectOpenKeychainKey,
+            onClear: onClearOpenKeychainKey,
+          ),
         if (authMethod == SshAuthMethod.privateKey)
           HostFormFields(
             spacing: 14,
@@ -317,7 +339,7 @@ class HostAuthenticationSection extends StatelessWidget {
             ],
           ),
         if (authMethod == SshAuthMethod.privateKey ||
-            authMethod == SshAuthMethod.hardwareKey) ...[
+            authMethod == SshAuthMethod.hardwareKey)
           HostFormFields(
             children: [
               TextFormField(
@@ -343,14 +365,141 @@ class HostAuthenticationSection extends StatelessWidget {
               ),
             ],
           ),
+        if (authMethod == SshAuthMethod.privateKey ||
+            authMethod == SshAuthMethod.hardwareKey ||
+            authMethod == SshAuthMethod.openKeychain)
           SwitchListTile(
             title: Text(context.l10n.hostFormForwardAgent),
             subtitle: Text(context.l10n.hostFormForwardAgentHint),
             value: forwardAgent,
             onChanged: onForwardAgentChanged,
           ),
-        ],
       ],
+    );
+  }
+}
+
+class _OpenKeychainKeyPanel extends StatelessWidget {
+  const _OpenKeychainKeyPanel({
+    required this.selection,
+    required this.available,
+    required this.busy,
+    required this.error,
+    required this.onSelect,
+    required this.onClear,
+  });
+
+  final OpenKeychainSshKeySelection? selection;
+  final bool available;
+  final bool busy;
+  final String? error;
+  final VoidCallback onSelect;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final selected = selection;
+    final message =
+        error ?? (!available && !busy ? l10n.openKeychainUnavailable : null);
+    return HostFormFields(
+      children: [
+        if (message != null)
+          HostFormNotice(
+            icon: Icons.error_outline_rounded,
+            tone: ExpressiveTone.error,
+            message: message,
+          )
+        else
+          HostFormNotice(
+            icon: Icons.android_rounded,
+            message: available
+                ? l10n.authOpenKeychainDetail
+                : l10n.openKeychainChecking,
+          ),
+        if (selected != null) _OpenKeychainSelectedKey(selection: selected),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: available && !busy ? onSelect : null,
+                icon: busy
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.key_rounded),
+                label: Text(
+                  selected == null
+                      ? l10n.openKeychainSelect
+                      : l10n.openKeychainChange,
+                ),
+              ),
+            ),
+            if (selected != null) ...[
+              const SizedBox(width: 8),
+              TextButton.icon(
+                onPressed: busy ? null : onClear,
+                icon: const Icon(Icons.clear_rounded),
+                label: Text(l10n.actionClear),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _OpenKeychainSelectedKey extends StatelessWidget {
+  const _OpenKeychainSelectedKey({required this.selection});
+
+  final OpenKeychainSshKeySelection selection;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final publicKey = selection.sshPublicKey?.trim() ?? '';
+    final parts = publicKey.isEmpty
+        ? const <String>[]
+        : publicKey.split(RegExp(r'\s+'));
+    final algorithm = switch (parts.firstOrNull) {
+      'ssh-ed25519' => 'Ed25519',
+      'ssh-rsa' => 'RSA',
+      final String type when type.startsWith('ecdsa-sha2-') => 'ECDSA',
+      final type => type,
+    };
+    return Material(
+      color: theme.colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(ExpressiveRadii.large),
+      child: HostFormFields(
+        spacing: 6,
+        children: [
+          Text(
+            selection.description.trim().isEmpty
+                ? selection.keyId
+                : selection.description,
+            style: theme.textTheme.titleMedium,
+          ),
+          if (algorithm != null) ...[
+            Text(algorithm, style: theme.textTheme.labelMedium),
+            if (parts.length > 2)
+              Text(parts.skip(2).join(' '), style: theme.textTheme.bodySmall),
+            Text(
+              publicKey,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+              ),
+            ),
+          ] else
+            Text(
+              context.l10n.openKeychainPublicKeyOnConnect,
+              style: theme.textTheme.bodySmall,
+            ),
+        ],
+      ),
     );
   }
 }
@@ -851,13 +1000,6 @@ class HostBastionSection extends StatelessWidget {
   final VoidCallback onTogglePasswordVisibility;
   final VoidCallback onTogglePassphraseVisibility;
 
-  String _authMethodLabel(SshAuthMethod method) => switch (method) {
-    SshAuthMethod.password => 'Password',
-    SshAuthMethod.privateKey => 'Private key',
-    SshAuthMethod.hardwareKey => 'Hardware key',
-    SshAuthMethod.external => 'External / no credentials',
-  };
-
   SavedHost? get _selectedBastion {
     for (final host in candidates) {
       if (host.id == bastionHostId) {
@@ -871,6 +1013,15 @@ class HostBastionSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final l10n = context.l10n;
+    String authMethodLabel(SshAuthMethod method) => switch (method) {
+      SshAuthMethod.password => l10n.labelPassword,
+      SshAuthMethod.privateKey => l10n.hostFormPrivateKey,
+      SshAuthMethod.hardwareKey => l10n.authHardwareKey,
+      SshAuthMethod.external => l10n.authExternal,
+      SshAuthMethod.openKeychain => l10n.authOpenKeychain,
+    };
+
     return HostFormSectionCard(
       icon: Icons.hub_outlined,
       title: context.l10n.bastionTitle,
@@ -922,7 +1073,7 @@ class HostBastionSection extends StatelessWidget {
               if (bastionHostId.isNotEmpty)
                 _BastionSourceSummary(
                   host: _selectedBastion,
-                  authMethodLabel: _authMethodLabel,
+                  authMethodLabel: authMethodLabel,
                 )
               else ...[
                 Row(
@@ -977,7 +1128,7 @@ class HostBastionSection extends StatelessWidget {
                     for (final method in authMethods)
                       DropdownMenuItem(
                         value: method,
-                        child: Text(_authMethodLabel(method)),
+                        child: Text(authMethodLabel(method)),
                       ),
                   ],
                   onChanged: (value) {
@@ -1121,10 +1272,9 @@ class _BastionSourceSummary extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Uses this machine\'s saved connection and '
-                    '${authMethodLabel(selected.authMethod).toLowerCase()} '
-                    'settings. Its own bastion, Mosh and tmux options are '
-                    'ignored.',
+                    context.l10n.bastionSavedSettings(
+                      authMethodLabel(selected.authMethod),
+                    ),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),

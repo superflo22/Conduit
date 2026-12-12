@@ -33,7 +33,8 @@ Mosh 功能基于 [dart_mosh](https://github.com/gwitko/dart_mosh) 运行（这�
 - 从文件导入私钥，或直接在设备上生成 `ed25519` 密钥，支持使用 passphrase 加密保护，并可一键复制或导出公钥。
 - 支持 OpenSSH FIDO 安全密钥认证（`ed25519-sk` / `ecdsa-sk`），已在 YubiKey 上验证，兼容所有符合 CTAP 规范的硬件密钥。
 - Android 支持通过 USB 和 NFC 进行硬件密钥认证；iOS 支持通过 NFC 认证。
-- SSH Agent 转发：可按主机单独开启。支持转发私钥和硬件密钥，以便在远端主机上继续进行后续节点的跳转连接；出于安全考虑，已转发的硬件密钥在每次签名时仍需物理触摸确认。
+- Android 设备可使用 OpenKeychain 中的 OpenPGP 密钥进行 SSH 认证。签名由 OpenKeychain 完成，Conduit 无需读取私钥。
+- SSH Agent 转发：可按主机单独开启，支持私钥、硬件密钥和 OpenKeychain。仅对可信主机开启此功能，因为会话期间远端主机可请求签名以连接其他主机。
 - 主机密钥信任管理：首次连接时手动核查并信任指纹。
 - 可自定义的屏幕辅助按键栏：支持修饰键、方向键、功能键、长按连发、粘滞键，以及自定义文本和 Ctrl 组合键。
 - 可选应用锁：可启用设备生物识别（指纹/面容）或锁屏密码，保护已保存的主机信息和凭据。
@@ -70,6 +71,19 @@ set -g focus-events on
 ```
 
 在按键栏编辑器中添加 `⇧Tab` 键可切换智能体模式，添加 `Voice` 键可语音输入提示词。
+
+## 使用 Nix 开发
+
+在 Linux 上运行 `nix develop` 即可使用 Flutter 3.47.8、JDK 17、Gradle、Android SDK 和 NDK。在开发环境中运行：
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug --flavor full
+```
+
+如需使用 OpenKeychain 认证，请先在 Android 设备上安装 OpenKeychain 并配置支持 SSH 认证的密钥，再编辑主机。
 
 ## 致谢
 

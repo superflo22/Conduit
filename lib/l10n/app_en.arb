@@ -132,6 +132,14 @@
   "bastionEnableHint": "Reach machines that are only available behind a jump host.",
   "bastionSource": "Bastion source",
   "bastionSourceHint": "Reuse a saved machine, or enter a one-off bastion below.",
+  "bastionSavedSettings": "Uses this machine’s saved connection and authentication settings ({method}). Its own bastion, Mosh and tmux options are ignored.",
+  "@bastionSavedSettings": {
+    "placeholders": {
+      "method": {
+        "type": "String"
+      }
+    }
+  },
   "bastionManual": "Manual configuration",
   "bastionMissing": "Missing machine",
   "bastionHost": "Bastion host or IP",
@@ -353,7 +361,7 @@
   "hostFormPrivateKeyHint": "Use a normal SSH private key. If the key is encrypted, enter its passphrase below.",
   "hostFormPrivateKeyEmpty": "Import, paste, or generate a key.",
   "hostFormForwardAgent": "Forward SSH agent",
-  "hostFormForwardAgentHint": "Let hosts you connect to use this key to authenticate onward. Hardware keys prompt for a touch on each use.",
+  "hostFormForwardAgentHint": "Let this machine use your key to sign in to other hosts. Hardware-backed keys may ask for approval each time.",
   "hostFormConnectionTimeout": "Connection timeout",
   "hostFormSftpOnly": "SFTP only",
   "hostFormSftpOnlyHint": "Open the file browser instead of a terminal when connecting.",
@@ -484,7 +492,22 @@
   "authPasswordDetail": "Use this for password-only SSH login.",
   "authHardwareKey": "Hardware key",
   "authPrivateKeyHint": "Use a PEM or OpenSSH private key.",
-  "authHardwareKeyHint": "Use one or more security keys over USB or NFC.",
+  "authHardwareKeyHint": "Use OpenSSH FIDO security-key stubs over USB or NFC.",
+  "authOpenKeychain": "OpenKeychain (YubiKey/OpenPGP)",
+  "authOpenKeychainHint": "Use Android-only OpenKeychain for OpenPGP/YubiKey SSH keys.",
+  "authOpenKeychainDetail": "Android OpenKeychain is available. Select an OpenPGP key, including one on a YubiKey. OpenKeychain signs SSH requests without sharing your private key with Conduit.",
+  "openKeychainChecking": "Checking for OpenKeychain…",
+  "openKeychainSelect": "Select key",
+  "openKeychainChange": "Change key",
+  "openKeychainPublicKeyOnConnect": "SSH public key will be requested when connecting.",
+  "openKeychainRequired": "Select an OpenKeychain key before saving this host.",
+  "openKeychainUnavailable": "OpenKeychain SSH auth is only available on Android with OpenKeychain installed. Install OpenKeychain and try again.",
+  "openKeychainCancelled": "OpenKeychain key selection was cancelled.",
+  "openKeychainInvalidKey": "OpenKeychain received invalid key data. Select the key again.",
+  "openKeychainKeyError": "OpenKeychain could not select the key. Check the key in OpenKeychain and try again.",
+  "openKeychainPromptError": "OpenKeychain could not open the approval prompt. Unlock OpenKeychain and try again.",
+  "openKeychainInvalidResponse": "OpenKeychain returned an unexpected response. Select the key again.",
+  "openKeychainFailed": "Could not access OpenKeychain. Try again.",
   "authExternal": "External",
   "authExternalHint": "Use this when authentication is handled outside Conduit, without storing a password or private key in the app.",
   "authHardwareKeyDetail": "Add the OpenSSH *_sk key stub for each security key you own. When you connect, Conduit asks whichever key you present to sign over USB or NFC.",

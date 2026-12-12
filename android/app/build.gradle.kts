@@ -79,6 +79,10 @@ android {
     }
 }
 
+dependencies {
+    implementation("com.github.open-keychain.open-keychain:sshauthentication-api:v5.7.1")
+}
+
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
 android.applicationVariants.configureEach {
     val variant = this

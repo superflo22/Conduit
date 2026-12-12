@@ -2,7 +2,7 @@ import 'package:conduit/features/hosts/domain/port_forward.dart';
 import 'package:conduit/features/hosts/domain/tmux_key.dart';
 import 'package:conduit/features/snippets/domain/terminal_snippet.dart';
 
-enum SshAuthMethod { password, privateKey, hardwareKey, external }
+enum SshAuthMethod { password, privateKey, hardwareKey, external, openKeychain }
 
 /// [custom] uses [SavedHost.tmuxCustomPrefix], written as in tmux.conf.
 enum TmuxPrefixKey { controlB, controlA, custom }
@@ -185,6 +185,8 @@ class SshBastion {
       SshAuthMethod.privateKey => privateKey.trim().isNotEmpty,
       SshAuthMethod.hardwareKey => privateKey.trim().isNotEmpty,
       SshAuthMethod.external => true,
+      // Only a saved machine can supply an OpenKeychain key ID.
+      SshAuthMethod.openKeychain => false,
     };
   }
 
@@ -286,6 +288,9 @@ class SavedHost {
     this.passphrase = '',
     this.hardwareKeys = const [],
     this.externalAuthOfferKey = true,
+    this.openKeychainKeyId = '',
+    this.openKeychainKeyDescription = '',
+    this.openKeychainSshPublicKey = '',
     this.forwardAgent = false,
     this.tags = const [],
     this.connectionTimeoutSeconds = 12,
@@ -338,6 +343,9 @@ class SavedHost {
   final String passphrase;
   final List<HardwareKeyEntry> hardwareKeys;
   final bool externalAuthOfferKey;
+  final String openKeychainKeyId;
+  final String openKeychainKeyDescription;
+  final String openKeychainSshPublicKey;
   final bool forwardAgent;
   final List<String> tags;
   final int connectionTimeoutSeconds;
@@ -410,6 +418,7 @@ class SavedHost {
               ? hardwareKeys.every((key) => key.isValid)
               : privateKey.trim().isNotEmpty || keyIds.isNotEmpty,
         SshAuthMethod.external => true,
+        SshAuthMethod.openKeychain => openKeychainKeyId.trim().isNotEmpty,
       }) &&
       (bastionHostId.trim().isNotEmpty ||
           bastion == null ||
@@ -476,6 +485,9 @@ class SavedHost {
     String? passphrase,
     List<HardwareKeyEntry>? hardwareKeys,
     bool? externalAuthOfferKey,
+    String? openKeychainKeyId,
+    String? openKeychainKeyDescription,
+    String? openKeychainSshPublicKey,
     bool? forwardAgent,
     List<String>? tags,
     int? connectionTimeoutSeconds,
@@ -519,6 +531,11 @@ class SavedHost {
       passphrase: passphrase ?? this.passphrase,
       hardwareKeys: hardwareKeys ?? this.hardwareKeys,
       externalAuthOfferKey: externalAuthOfferKey ?? this.externalAuthOfferKey,
+      openKeychainKeyId: openKeychainKeyId ?? this.openKeychainKeyId,
+      openKeychainKeyDescription:
+          openKeychainKeyDescription ?? this.openKeychainKeyDescription,
+      openKeychainSshPublicKey:
+          openKeychainSshPublicKey ?? this.openKeychainSshPublicKey,
       forwardAgent: forwardAgent ?? this.forwardAgent,
       tags: tags ?? this.tags,
       connectionTimeoutSeconds:
@@ -575,6 +592,9 @@ class SavedHost {
           : passphrase,
       'hardwareKeys': [for (final key in effectiveKeys) key.toJson()],
       'externalAuthOfferKey': externalAuthOfferKey,
+      'openKeychainKeyId': openKeychainKeyId,
+      'openKeychainKeyDescription': openKeychainKeyDescription,
+      'openKeychainSshPublicKey': openKeychainSshPublicKey,
       'forwardAgent': forwardAgent,
       'tags': tags,
       'connectionTimeoutSeconds': connectionTimeoutSeconds,
@@ -606,6 +626,11 @@ class SavedHost {
   }
 
   factory SavedHost.fromJson(Map<String, Object?> json) {
+    String stringOrEmpty(String key) {
+      final value = json[key];
+      return value is String ? value : '';
+    }
+
     final authMethod = SshAuthMethod.values.firstWhere(
       (method) => method.name == json['authMethod'],
       orElse: () => SshAuthMethod.password,
@@ -630,6 +655,9 @@ class SavedHost {
       passphrase: json['passphrase'] as String? ?? '',
       hardwareKeys: _parseHardwareKeys(json),
       externalAuthOfferKey: json['externalAuthOfferKey'] as bool? ?? true,
+      openKeychainKeyId: stringOrEmpty('openKeychainKeyId'),
+      openKeychainKeyDescription: stringOrEmpty('openKeychainKeyDescription'),
+      openKeychainSshPublicKey: stringOrEmpty('openKeychainSshPublicKey'),
       forwardAgent: json['forwardAgent'] as bool? ?? false,
       tags: tags,
       connectionTimeoutSeconds: json['connectionTimeoutSeconds'] as int? ?? 12,

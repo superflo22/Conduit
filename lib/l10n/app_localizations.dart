@@ -728,6 +728,12 @@ abstract class AppLocalizations {
   /// **'Reuse a saved machine, or enter a one-off bastion below.'**
   String get bastionSourceHint;
 
+  /// No description provided for @bastionSavedSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses this machine’s saved connection and authentication settings ({method}). Its own bastion, Mosh and tmux options are ignored.'**
+  String bastionSavedSettings(String method);
+
   /// No description provided for @bastionManual.
   ///
   /// In en, this message translates to:
@@ -1661,7 +1667,7 @@ abstract class AppLocalizations {
   /// No description provided for @hostFormForwardAgentHint.
   ///
   /// In en, this message translates to:
-  /// **'Let hosts you connect to use this key to authenticate onward. Hardware keys prompt for a touch on each use.'**
+  /// **'Let this machine use your key to sign in to other hosts. Hardware-backed keys may ask for approval each time.'**
   String get hostFormForwardAgentHint;
 
   /// No description provided for @hostFormConnectionTimeout.
@@ -2153,8 +2159,98 @@ abstract class AppLocalizations {
   /// No description provided for @authHardwareKeyHint.
   ///
   /// In en, this message translates to:
-  /// **'Use one or more security keys over USB or NFC.'**
+  /// **'Use OpenSSH FIDO security-key stubs over USB or NFC.'**
   String get authHardwareKeyHint;
+
+  /// No description provided for @authOpenKeychain.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenKeychain (YubiKey/OpenPGP)'**
+  String get authOpenKeychain;
+
+  /// No description provided for @authOpenKeychainHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Use Android-only OpenKeychain for OpenPGP/YubiKey SSH keys.'**
+  String get authOpenKeychainHint;
+
+  /// No description provided for @authOpenKeychainDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Android OpenKeychain is available. Select an OpenPGP key, including one on a YubiKey. OpenKeychain signs SSH requests without sharing your private key with Conduit.'**
+  String get authOpenKeychainDetail;
+
+  /// No description provided for @openKeychainChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking for OpenKeychain…'**
+  String get openKeychainChecking;
+
+  /// No description provided for @openKeychainSelect.
+  ///
+  /// In en, this message translates to:
+  /// **'Select key'**
+  String get openKeychainSelect;
+
+  /// No description provided for @openKeychainChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change key'**
+  String get openKeychainChange;
+
+  /// No description provided for @openKeychainPublicKeyOnConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'SSH public key will be requested when connecting.'**
+  String get openKeychainPublicKeyOnConnect;
+
+  /// No description provided for @openKeychainRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Select an OpenKeychain key before saving this host.'**
+  String get openKeychainRequired;
+
+  /// No description provided for @openKeychainUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenKeychain SSH auth is only available on Android with OpenKeychain installed. Install OpenKeychain and try again.'**
+  String get openKeychainUnavailable;
+
+  /// No description provided for @openKeychainCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenKeychain key selection was cancelled.'**
+  String get openKeychainCancelled;
+
+  /// No description provided for @openKeychainInvalidKey.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenKeychain received invalid key data. Select the key again.'**
+  String get openKeychainInvalidKey;
+
+  /// No description provided for @openKeychainKeyError.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenKeychain could not select the key. Check the key in OpenKeychain and try again.'**
+  String get openKeychainKeyError;
+
+  /// No description provided for @openKeychainPromptError.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenKeychain could not open the approval prompt. Unlock OpenKeychain and try again.'**
+  String get openKeychainPromptError;
+
+  /// No description provided for @openKeychainInvalidResponse.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenKeychain returned an unexpected response. Select the key again.'**
+  String get openKeychainInvalidResponse;
+
+  /// No description provided for @openKeychainFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not access OpenKeychain. Try again.'**
+  String get openKeychainFailed;
 
   /// No description provided for @authExternal.
   ///

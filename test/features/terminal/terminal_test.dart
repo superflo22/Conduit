@@ -6,6 +6,7 @@ import 'package:conduit/core/theme/app_palette.dart';
 import 'package:conduit/core/theme/terminal_appearance.dart';
 import 'package:conduit/features/hosts/domain/saved_host.dart';
 import 'package:conduit/features/snippets/domain/terminal_snippet.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:conduit/features/terminal/data/openssh_security_key_signer.dart';
 import 'package:conduit/features/terminal/data/secure_host_key_verifier.dart';
 import 'package:conduit/features/terminal/data/ssh_client_factory.dart';
@@ -1695,6 +1696,25 @@ void main() {
     });
   });
 
+  test('describes OpenKeychain cancellation through SSH and app errors', () {
+    final error = SSHAuthAbortError(
+      'Connection closed before authentication',
+      SSHInternalError(
+        const AppFailure(
+          'OpenKeychain SSH authentication failed.',
+          OpenKeychainSshAuthException(
+            code: OpenKeychainSshAuthException.cancelledCode,
+            message: 'cancelled',
+          ),
+        ),
+      ),
+    );
+    expect(
+      describeSshConnectionError(error),
+      'OpenKeychain SSH authentication was cancelled.',
+    );
+  });
+
   group('SshClientFactory bastion references', () {
     const jump = SavedHost(
       id: 'jump',
@@ -1799,7 +1819,7 @@ void main() {
   });
 
   group('SshClientFactory hardware key identities', () {
-    test('rejects security key stubs for private key auth', () {
+    test('rejects security key stubs for private key auth', () async {
       final factory = SshClientFactory(
         NoopVerifier(),
         keyPairParser: (_, _) => [
@@ -1813,8 +1833,8 @@ void main() {
         ],
       );
 
-      expect(
-        () => factory.identitiesForTesting(
+      await expectLater(
+        factory.identitiesForTesting(
           const SavedHost(
             id: 'id',
             name: 'Host',
@@ -1829,7 +1849,7 @@ void main() {
       );
     });
 
-    test('rejects normal private keys for hardware key auth', () {
+    test('rejects normal private keys for hardware key auth', () async {
       final factory = SshClientFactory(
         NoopVerifier(),
         keyPairParser: (_, _) => [
@@ -1841,8 +1861,8 @@ void main() {
         ],
       );
 
-      expect(
-        () => factory.identitiesForTesting(
+      await expectLater(
+        factory.identitiesForTesting(
           const SavedHost(
             id: 'id',
             name: 'Host',
@@ -1857,7 +1877,7 @@ void main() {
       );
     });
 
-    test('keeps only security key pairs for hardware key auth', () {
+    test('keeps only security key pairs for hardware key auth', () async {
       final factory = SshClientFactory(
         NoopVerifier(),
         keyPairParser: (_, _) => [
@@ -1876,7 +1896,7 @@ void main() {
         ],
       );
 
-      final identities = factory.identitiesForTesting(
+      final identities = await factory.identitiesForTesting(
         const SavedHost(
           id: 'id',
           name: 'Host',
@@ -1892,7 +1912,7 @@ void main() {
       expect(identities!.single, isA<OpenSSHSecurityKeyPair>());
     });
 
-    test('builds one identity per hardware key entry', () {
+    test('builds one identity per hardware key entry', () async {
       final parsedPassphrases = <String, String?>{};
       final factory = SshClientFactory(
         NoopVerifier(),
@@ -1911,7 +1931,7 @@ void main() {
         },
       );
 
-      final identities = factory.identitiesForTesting(
+      final identities = await factory.identitiesForTesting(
         const SavedHost(
           id: 'id',
           name: 'Host',
@@ -1932,7 +1952,7 @@ void main() {
       expect(parsedPassphrases['stub-b'], 'pw');
     });
 
-    test('names the offending entry when a stub is invalid', () {
+    test('names the offending entry when a stub is invalid', () async {
       final factory = SshClientFactory(
         NoopVerifier(),
         keyPairParser: (_, _) => [
@@ -1944,8 +1964,8 @@ void main() {
         ],
       );
 
-      expect(
-        () => factory.identitiesForTesting(
+      await expectLater(
+        factory.identitiesForTesting(
           const SavedHost(
             id: 'id',
             name: 'Host',
@@ -1970,7 +1990,7 @@ void main() {
   });
 
   group('SshClientFactory external auth', () {
-    test('uses only an ephemeral public key identity', () {
+    test('uses only an ephemeral public key identity', () async {
       final factory = SshClientFactory(NoopVerifier());
       const host = SavedHost(
         id: 'id',
@@ -1982,16 +2002,16 @@ void main() {
         forwardAgent: true,
       );
 
-      final identities = factory.identitiesForTesting(host);
+      final identities = await factory.identitiesForTesting(host);
 
       expect(identities, hasLength(1));
       expect(identities!.single, isA<OpenSSHEd25519KeyPair>());
-      expect(factory.agentHandlerForTesting(host), isNull);
+      expect(await factory.agentHandlerForTesting(host), isNull);
       expect(factory.passwordRequestForTesting(host), isNull);
       expect(factory.userInfoRequestForTesting(host), isNull);
     });
 
-    test('can use pure none auth without an ephemeral identity', () {
+    test('can use pure none auth without an ephemeral identity', () async {
       final factory = SshClientFactory(NoopVerifier());
       const host = SavedHost(
         id: 'id',
@@ -2004,8 +2024,8 @@ void main() {
         forwardAgent: true,
       );
 
-      expect(factory.identitiesForTesting(host), isNull);
-      expect(factory.agentHandlerForTesting(host), isNull);
+      expect(await factory.identitiesForTesting(host), isNull);
+      expect(await factory.agentHandlerForTesting(host), isNull);
       expect(factory.passwordRequestForTesting(host), isNull);
       expect(factory.userInfoRequestForTesting(host), isNull);
     });
@@ -2036,10 +2056,10 @@ void main() {
       ],
     );
 
-    test('no handler for password auth', () {
+    test('no handler for password auth', () async {
       final factory = privateKeyFactory();
       expect(
-        factory.agentHandlerForTesting(
+        await factory.agentHandlerForTesting(
           const SavedHost(
             id: 'id',
             name: 'Host',
@@ -2055,10 +2075,10 @@ void main() {
       );
     });
 
-    test('no handler when forwarding disabled', () {
+    test('no handler when forwarding disabled', () async {
       final factory = privateKeyFactory();
       expect(
-        factory.agentHandlerForTesting(
+        await factory.agentHandlerForTesting(
           const SavedHost(
             id: 'id',
             name: 'Host',
@@ -2073,10 +2093,10 @@ void main() {
       );
     });
 
-    test('attaches key-pair agent for private key auth', () {
+    test('attaches key-pair agent for private key auth', () async {
       final factory = privateKeyFactory();
       expect(
-        factory.agentHandlerForTesting(
+        await factory.agentHandlerForTesting(
           const SavedHost(
             id: 'id',
             name: 'Host',
@@ -2092,10 +2112,10 @@ void main() {
       );
     });
 
-    test('attaches key-pair agent for hardware key auth', () {
+    test('attaches key-pair agent for hardware key auth', () async {
       final factory = hardwareKeyFactory();
       expect(
-        factory.agentHandlerForTesting(
+        await factory.agentHandlerForTesting(
           const SavedHost(
             id: 'id',
             name: 'Host',

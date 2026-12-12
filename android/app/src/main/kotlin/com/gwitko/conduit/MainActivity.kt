@@ -23,6 +23,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
     private lateinit var fidoUsbCtapTransport: FidoUsbCtapTransport
+    private lateinit var openKeychainSshAuthBridge: OpenKeychainSshAuthBridge
     private var sshLinkChannel: MethodChannel? = null
     private var dartTakesSshLinks = false
     private val pendingSshLinks = mutableListOf<String>()
@@ -43,6 +44,11 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         fidoUsbCtapTransport = FidoUsbCtapTransport(this)
+        openKeychainSshAuthBridge = OpenKeychainSshAuthBridge(this)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            OPENKEYCHAIN_SSH_AUTH_CHANNEL,
+        ).setMethodCallHandler(openKeychainSshAuthBridge::handle)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             BACKGROUND_KEEPALIVE_CHANNEL,
@@ -219,6 +225,18 @@ class MainActivity : FlutterFragmentActivity() {
         )
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (::openKeychainSshAuthBridge.isInitialized &&
+            openKeychainSshAuthBridge.onActivityResult(requestCode, resultCode, data)
+        ) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onDestroy() {
+        if (::openKeychainSshAuthBridge.isInitialized) openKeychainSshAuthBridge.dispose()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -310,6 +328,7 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         const val BACKGROUND_KEEPALIVE_CHANNEL = "conduit/background_keepalive"
         const val FIDO_USB_CHANNEL = "conduit/fido_usb"
+        const val OPENKEYCHAIN_SSH_AUTH_CHANNEL = "conduit/openkeychain_ssh_auth"
         const val LOCAL_SHELL_CHANNEL = "conduit/local_shell"
         const val SSH_LINK_CHANNEL = "conduit/ssh_link"
         const val TERMINAL_WIDGET_CHANNEL = "conduit/terminal_widget"

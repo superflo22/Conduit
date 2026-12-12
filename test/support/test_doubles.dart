@@ -13,6 +13,7 @@ import 'package:conduit/features/sftp/domain/sftp_entry.dart';
 import 'package:conduit/features/sftp/domain/sftp_repository.dart';
 import 'package:conduit/features/sftp/domain/sftp_session.dart';
 import 'package:conduit/features/sftp/domain/upload_manifest.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:conduit/features/terminal/domain/cert_authority.dart';
 import 'package:conduit/features/terminal/domain/host_key_prompt.dart';
 import 'package:conduit/features/terminal/domain/host_key_verifier.dart';
@@ -50,6 +51,80 @@ HostKeyPromptRequest request(String host) {
     fingerprint: 'MD5:aa',
     kind: HostKeyPromptKind.firstTrust,
   );
+}
+
+class FakeOpenKeychainSshAuthService implements OpenKeychainSshAuthService {
+  FakeOpenKeychainSshAuthService({
+    this.available = true,
+    this.selectedKey = const OpenKeychainSshKeySelection(
+      keyId: 'openpgp-key',
+      description: 'OpenPGP key',
+    ),
+    this.sshPublicKey = 'ssh-rsa AAAA test@example',
+    Uint8List? signature,
+    this.failure,
+    this.selectFailure,
+    this.selectKeyCompleter,
+    this.getSshPublicKeyFailure,
+    this.signFailure,
+  }) : signature = signature ?? Uint8List.fromList(const [1, 2, 3]);
+
+  bool available;
+  OpenKeychainSshKeySelection selectedKey;
+  String sshPublicKey;
+  Uint8List signature;
+  OpenKeychainSshAuthException? failure;
+  OpenKeychainSshAuthException? selectFailure;
+  Completer<OpenKeychainSshKeySelection>? selectKeyCompleter;
+  OpenKeychainSshAuthException? getSshPublicKeyFailure;
+  OpenKeychainSshAuthException? signFailure;
+
+  int selectKeyCalls = 0;
+  int getSshPublicKeyCalls = 0;
+  int signCalls = 0;
+  String? lastSignedKeyId;
+  String? lastPublicKeyRequestKeyId;
+  Uint8List? lastChallenge;
+  int? lastHashAlgorithm;
+
+  @override
+  Future<bool> isAvailable() async => available;
+
+  @override
+  Future<OpenKeychainSshKeySelection> selectKey() async {
+    selectKeyCalls += 1;
+    _throwIfNeeded(selectFailure);
+    final completer = selectKeyCompleter;
+    if (completer != null) return completer.future;
+    return selectedKey;
+  }
+
+  @override
+  Future<String> getSshPublicKey(String keyId) async {
+    getSshPublicKeyCalls += 1;
+    lastPublicKeyRequestKeyId = keyId;
+    _throwIfNeeded(getSshPublicKeyFailure);
+    return sshPublicKey;
+  }
+
+  @override
+  Future<Uint8List> sign({
+    required String keyId,
+    required Uint8List challenge,
+    required int hashAlgorithm,
+  }) async {
+    signCalls += 1;
+    _throwIfNeeded(signFailure);
+    lastSignedKeyId = keyId;
+    lastChallenge = Uint8List.fromList(challenge);
+    lastHashAlgorithm = hashAlgorithm;
+    return signature;
+  }
+
+  void _throwIfNeeded(OpenKeychainSshAuthException? methodFailure) {
+    final exception = methodFailure ?? failure;
+    if (exception != null) throw exception;
+  }
 }
 
 class InMemoryThemePreferences implements ThemePreferencesRepository {

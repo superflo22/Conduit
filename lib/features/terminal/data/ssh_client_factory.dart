@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:conduit/core/app_failure.dart';
 import 'package:conduit/core/l10n/l10n.dart';
@@ -8,6 +9,7 @@ import 'package:conduit/features/hosts/domain/saved_key.dart';
 import 'package:conduit/features/hosts/domain/wake_on_lan.dart';
 import 'package:conduit/features/terminal/data/bastion_ssh_socket.dart';
 import 'package:conduit/features/terminal/data/fido_hardware_key_ctap_device.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:conduit/features/terminal/data/openssh_security_key_signer.dart';
 import 'package:conduit/features/terminal/data/tcp_ssh_socket.dart';
 import 'package:conduit/features/terminal/data/wake_on_lan_sender.dart';
@@ -17,7 +19,7 @@ import 'package:conduit/features/terminal/domain/security_key_interaction.dart';
 import 'package:conduit/features/terminal/domain/ssh_password_interaction.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:dartssh2/dartssh2.dart';
-import 'package:flutter/foundation.dart' show Uint8List, visibleForTesting;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pinenacl/ed25519.dart' as ed25519;
 
 typedef SshKeyPairParser =
@@ -32,6 +34,7 @@ class SshClientFactory {
     this.resolveBastionHost,
     this.resolveKey,
     OpenSshSecurityKeySigner? securityKeySigner,
+    OpenKeychainSshAuthService? openKeychainSshAuthService,
     SshKeyPairParser? keyPairParser,
     SshPasswordPrompt? passwordPrompt,
     WakeOnLanSender? wakeOnLanSender,
@@ -48,6 +51,9 @@ class SshClientFactory {
              onPinRequest: SecurityKeyInteraction.instance.requestPin,
              onKeySelect: SecurityKeyInteraction.instance.requestKeySelection,
            ),
+       _openKeychainSshAuthService =
+           openKeychainSshAuthService ??
+           const MethodChannelOpenKeychainSshAuthService(),
        _keyPairParser = keyPairParser ?? SSHKeyPair.fromPem;
 
   final HostKeyVerifier _hostKeyVerifier;
@@ -56,6 +62,7 @@ class SshClientFactory {
   /// Looks up the keychain keys a machine references (#158).
   final SavedKeyResolver? resolveKey;
   final OpenSshSecurityKeySigner _securityKeySigner;
+  final OpenKeychainSshAuthService _openKeychainSshAuthService;
   final SshKeyPairParser _keyPairParser;
   final SshPasswordPrompt _passwordPrompt;
   final WakeOnLanSender _wakeOnLan;
@@ -73,7 +80,7 @@ class SshClientFactory {
     SSHSocket? socket;
     try {
       socket = await _socketFor(host);
-      final identities = _identitiesFor(host);
+      final identities = await _identitiesFor(host);
       final promptState = _PasswordPromptState();
       final authorities = await _certAuthoritiesFor(host);
       return SSHClient(
@@ -282,7 +289,10 @@ class SshClientFactory {
     }
   }
 
-  List<SSHKeyPair>? _identitiesFor(SavedHost host) {
+  Future<List<SSHKeyPair>?> _identitiesFor(SavedHost host) async {
+    if (host.authMethod == SshAuthMethod.openKeychain) {
+      return [await _openKeychainIdentityFor(host)];
+    }
     if (host.authMethod == SshAuthMethod.external &&
         host.externalAuthOfferKey) {
       return [_externalAuthIdentity ??= _generateExternalAuthIdentity()];
@@ -382,8 +392,90 @@ class SshClientFactory {
     return _securityKeySigner.attach(keyPairs, labels: labels);
   }
 
+  Future<SSHKeyPair> _openKeychainIdentityFor(SavedHost host) async {
+    final keyId = host.openKeychainKeyId.trim();
+    if (keyId.isEmpty) {
+      throw const AppFailure('OpenKeychain SSH key metadata is incomplete.');
+    }
+
+    var text = host.openKeychainSshPublicKey.trim();
+    if (text.isEmpty) {
+      try {
+        text = (await _openKeychainSshAuthService.getSshPublicKey(
+          keyId,
+        )).trim();
+      } on OpenKeychainSshAuthException catch (error) {
+        throw AppFailure(describeOpenKeychainSshAuthException(error), error);
+      }
+    }
+
+    const malformed = AppFailure('OpenKeychain SSH public key is malformed.');
+    final fields = text.split(RegExp(r'\s+'));
+    if (fields.length < 2) throw malformed;
+    final Uint8List blob;
+    final String name;
+    try {
+      blob = base64Decode(fields[1]);
+      name = SSHHostKey.getType(blob);
+    } on FormatException {
+      throw malformed;
+    } on ArgumentError {
+      throw malformed;
+    }
+    if (fields.first != name) {
+      throw const AppFailure('OpenKeychain SSH public key type mismatch.');
+    }
+
+    // RFC 8332 keeps ssh-rsa in the key blob but names the SHA-2 signature
+    // algorithm in the SSH authentication challenge.
+    return _openKeychainKeyPair(
+      keyId,
+      _RawSshHostKey(blob),
+      name,
+      name == 'ssh-rsa' ? 'rsa-sha2-256' : name,
+    );
+  }
+
+  SSHCallbackKeyPair _openKeychainKeyPair(
+    String keyId,
+    SSHHostKey publicKey,
+    String name,
+    String type,
+  ) {
+    final hashAlgorithm = switch (type) {
+      'ecdsa-sha2-nistp256' ||
+      'rsa-sha2-256' => OpenKeychainSshHashAlgorithm.sha256,
+      'ecdsa-sha2-nistp384' => OpenKeychainSshHashAlgorithm.sha384,
+      'ecdsa-sha2-nistp521' ||
+      'rsa-sha2-512' ||
+      'ssh-ed25519' => OpenKeychainSshHashAlgorithm.sha512,
+      _ => throw AppFailure(
+        'OpenKeychain SSH key type "$type" is not supported.',
+      ),
+    };
+    return SSHCallbackKeyPair(
+      name: name,
+      type: type,
+      publicKey: publicKey,
+      signer: (challenge) async {
+        try {
+          final signature = await _openKeychainSshAuthService.sign(
+            keyId: keyId,
+            challenge: challenge,
+            hashAlgorithm: hashAlgorithm,
+          );
+          // OpenKeychain already includes the SSH signature algorithm and
+          // length fields. Re-encoding the result would wrap them twice.
+          return _RawSshSignature(signature);
+        } on OpenKeychainSshAuthException catch (error) {
+          throw AppFailure(describeOpenKeychainSshAuthException(error), error);
+        }
+      },
+    );
+  }
+
   @visibleForTesting
-  List<SSHKeyPair>? identitiesForTesting(SavedHost host) =>
+  Future<List<SSHKeyPair>?> identitiesForTesting(SavedHost host) =>
       _identitiesFor(host);
 
   SSHAgentHandler? _agentHandlerFor(
@@ -396,12 +488,24 @@ class SshClientFactory {
         identities.isEmpty) {
       return null;
     }
+    if (host.authMethod == SshAuthMethod.openKeychain &&
+        identities.single.name == 'ssh-rsa') {
+      return _OpenKeychainRsaAgent(
+        identities,
+        _openKeychainKeyPair(
+          host.openKeychainKeyId.trim(),
+          identities.single.toPublicKey(),
+          'ssh-rsa',
+          'rsa-sha2-512',
+        ),
+      );
+    }
     return SSHKeyPairAgent(identities);
   }
 
   @visibleForTesting
-  SSHAgentHandler? agentHandlerForTesting(SavedHost host) =>
-      _agentHandlerFor(host, _identitiesFor(host));
+  Future<SSHAgentHandler?> agentHandlerForTesting(SavedHost host) async =>
+      _agentHandlerFor(host, await _identitiesFor(host));
 
   @visibleForTesting
   String formatFingerprintForTesting(Uint8List bytes) =>
@@ -553,4 +657,49 @@ class SshClientFactory {
 
 class _PasswordPromptState {
   bool cancelled = false;
+}
+
+final class _RawSshHostKey implements SSHHostKey {
+  const _RawSshHostKey(this._encoded);
+
+  final Uint8List _encoded;
+
+  @override
+  Uint8List encode() => _encoded;
+}
+
+final class _RawSshSignature implements SSHSignature {
+  const _RawSshSignature(this._encoded);
+
+  final Uint8List _encoded;
+
+  @override
+  Uint8List encode() => _encoded;
+}
+
+// dartssh2 handles RSA flags for local private keys, but a callback signer
+// only receives the challenge. Route SHA-512 requests to the matching signer
+// without listing the same public key twice or enabling legacy RSA/SHA-1.
+final class _OpenKeychainRsaAgent extends SSHKeyPairAgent {
+  _OpenKeychainRsaAgent(super.identities, SSHKeyPair sha512)
+    : _sha512 = SSHKeyPairAgent([sha512]);
+
+  final SSHKeyPairAgent _sha512;
+
+  @override
+  Future<Uint8List> handleRequest(Uint8List request) async {
+    if (request.length >= 5 && request.first == SSHAgentProtocol.signRequest) {
+      final flags = ByteData.sublistView(
+        request,
+        request.length - 4,
+      ).getUint32(0);
+      if (flags & SSHAgentProtocol.rsaSha2_512 != 0) {
+        return _sha512.handleRequest(request);
+      }
+      if (flags & SSHAgentProtocol.rsaSha2_256 == 0) {
+        return Uint8List.fromList([SSHAgentProtocol.failure]);
+      }
+    }
+    return super.handleRequest(request);
+  }
 }

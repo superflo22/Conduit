@@ -60,9 +60,11 @@ Dart implementation of the protocol, and the terminal is
   tested with YubiKey and designed for CTAP-compatible keys.
 - Android hardware-key auth over USB or NFC; iOS hardware-key auth over NFC.
   Register multiple hardware keys per host and Conduit tries each until one matches.
-- Optional per-host SSH agent forwarding for private-key and hardware-key auth,
-  so a remote host can use your key to reach further hosts; forwarded hardware
-  keys still require a touch for every onward signature.
+- On Android, select an OpenPGP key in OpenKeychain for SSH authentication.
+  OpenKeychain handles signing, so Conduit never needs the private key.
+- Optional per-host SSH agent forwarding for private keys, hardware keys and
+  OpenKeychain. Enable it only on hosts you trust: the remote host can request
+  signatures for onward connections while the session is open.
 - Trusted host key management with explicit fingerprint review.
 - Import and export backups for app settings, saved machines, ordering, and
   trusted host keys, with options to omit secrets or encrypt credentials with a
@@ -120,6 +122,21 @@ set -g focus-events on
 
 Add the `⇧Tab` key from the key row editor to switch agent modes, and the
 `Voice` key to dictate prompts.
+
+## Development with Nix
+
+On Linux, `nix develop` provides Flutter 3.47.8, JDK 17, Gradle and the
+Android SDK and NDK. Inside the shell, run:
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug --flavor full
+```
+
+To try OpenKeychain authentication, install OpenKeychain on the Android
+device and configure an SSH-capable key before editing the machine.
 
 ## Acknowledgements
 

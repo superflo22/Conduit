@@ -1,5 +1,6 @@
 import 'package:conduit/core/app_failure.dart';
 import 'package:conduit/core/l10n/l10n.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fido2/fido2_client.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,9 @@ String describeSshConnectionError(Object error) {
 
   if (unwrapped is CtapError) {
     return describeCtapStatus(unwrapped.status);
+  }
+  if (unwrapped is OpenKeychainSshAuthException) {
+    return describeOpenKeychainSshAuthException(unwrapped);
   }
   if (unwrapped is PlatformException) {
     return _describePlatformException(unwrapped);

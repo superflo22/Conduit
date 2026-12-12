@@ -19,6 +19,7 @@ import 'package:conduit/features/hosts/presentation/widgets/hardware_key_list.da
 import 'package:conduit/features/hosts/presentation/widgets/host_form_chrome.dart';
 import 'package:conduit/features/hosts/presentation/widgets/host_form_sections.dart';
 import 'package:conduit/features/snippets/domain/terminal_snippet.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -30,6 +31,8 @@ class HostFormPage extends StatefulWidget {
     this.initialTarget,
     this.themeController,
     this.keyService = const Dartssh2SshKeyService(),
+    this.openKeychainSshAuthService =
+        const MethodChannelOpenKeychainSshAuthService(),
     this.bastionCandidates = const [],
     this.savedKeys = const [],
     this.onSaveKey,
@@ -42,6 +45,7 @@ class HostFormPage extends StatefulWidget {
   final SshTarget? initialTarget;
   final ThemeController? themeController;
   final SshKeyService keyService;
+  final OpenKeychainSshAuthService openKeychainSshAuthService;
   final List<SavedHost> bastionCandidates;
 
   /// The keychain's keys, offered for this machine (#158).
@@ -113,6 +117,10 @@ class _HostFormPageState extends State<HostFormPage> {
   String _connectSnippetId = '';
   final _hardwareKeyInspections = <String, SshKeyInspection>{};
   String? _hardwareKeysError;
+  OpenKeychainSshKeySelection? _openKeychainKey;
+  bool _openKeychainAvailable = false;
+  bool _openKeychainBusy = false;
+  String? _openKeychainError;
   SshKeyInspection? _keyInspection;
   Timer? _verifyTimer;
   int _verifyToken = 0;
@@ -121,7 +129,7 @@ class _HostFormPageState extends State<HostFormPage> {
 
   bool get _isEditing => widget.host != null;
 
-  bool get _usesKeyAuth =>
+  bool get _allowsPasswordAfterKey =>
       _authMethod == SshAuthMethod.privateKey ||
       _authMethod == SshAuthMethod.hardwareKey;
 
@@ -168,6 +176,16 @@ class _HostFormPageState extends State<HostFormPage> {
       }
       _timeoutController.text = host.connectionTimeoutSeconds.toString();
       _authMethod = host.authMethod;
+      if (_authMethod == SshAuthMethod.openKeychain) {
+        if (host.openKeychainKeyId.trim().isNotEmpty) {
+          _openKeychainKey = OpenKeychainSshKeySelection(
+            keyId: host.openKeychainKeyId,
+            description: host.openKeychainKeyDescription,
+            sshPublicKey: host.openKeychainSshPublicKey,
+          );
+        }
+        unawaited(_checkOpenKeychain());
+      }
       _sftpOnly = host.sftpOnly;
       _sftpStartDirectoryController.text = host.sftpStartDirectory;
       _useMosh = host.useMosh;
@@ -352,6 +370,15 @@ class _HostFormPageState extends State<HostFormPage> {
               hardwareKeys: _hardwareKeys,
               hardwareKeyInspections: _hardwareKeyInspections,
               hardwareKeysError: _hardwareKeysError,
+              openKeychainKey: _openKeychainKey,
+              openKeychainAvailable: _openKeychainAvailable,
+              openKeychainBusy: _openKeychainBusy,
+              openKeychainError: _openKeychainError,
+              onSelectOpenKeychainKey: _selectOpenKeychainKey,
+              onClearOpenKeychainKey: () => setState(() {
+                _openKeychainKey = null;
+                _openKeychainError = null;
+              }),
               savedKeys: widget.savedKeys,
               selectedKeyIds: _keyIds,
               onToggleSavedKey: (key, selected) => setState(() {
@@ -479,7 +506,11 @@ class _HostFormPageState extends State<HostFormPage> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: _save,
+                onPressed:
+                    _authMethod == SshAuthMethod.openKeychain &&
+                        _openKeychainBusy
+                    ? null
+                    : _save,
                 icon: const Icon(Icons.check_rounded),
                 label: Text(
                   _isEditing
@@ -512,13 +543,81 @@ class _HostFormPageState extends State<HostFormPage> {
 
   void _changeAuthMethod(SshAuthMethod method) {
     setState(() {
+      if (method != _authMethod &&
+          (method == SshAuthMethod.openKeychain ||
+              _authMethod == SshAuthMethod.openKeychain)) {
+        _forwardAgent = false;
+      }
       _authMethod = method;
       _hardwareKeysError = null;
     });
     if (method == SshAuthMethod.hardwareKey) {
       _adoptStubFromPrivateKeyField();
+    } else if (method == SshAuthMethod.openKeychain &&
+        !_openKeychainBusy &&
+        !_openKeychainAvailable) {
+      unawaited(_checkOpenKeychain());
     }
     _recomputeKeyInspection();
+  }
+
+  Future<void> _checkOpenKeychain() async {
+    _openKeychainBusy = true;
+    _openKeychainError = null;
+    try {
+      final available = await widget.openKeychainSshAuthService.isAvailable();
+      if (!mounted) return;
+      setState(() {
+        _openKeychainAvailable = available;
+        _openKeychainBusy = false;
+      });
+    } on OpenKeychainSshAuthException catch (error) {
+      if (!mounted) return;
+      _showOpenKeychainError(error);
+    }
+  }
+
+  Future<void> _selectOpenKeychainKey() async {
+    setState(() {
+      _openKeychainBusy = true;
+      _openKeychainError = null;
+    });
+    try {
+      final selection = await widget.openKeychainSshAuthService.selectKey();
+      if (!mounted) return;
+      _changeAuthMethod(SshAuthMethod.openKeychain);
+      setState(() {
+        _openKeychainKey = selection;
+        _openKeychainBusy = false;
+      });
+    } on OpenKeychainSshAuthException catch (error) {
+      if (!mounted) return;
+      _showOpenKeychainError(error);
+    }
+  }
+
+  void _showOpenKeychainError(OpenKeychainSshAuthException error) {
+    final l10n = context.l10n;
+    setState(() {
+      _openKeychainBusy = false;
+      if (error.isUnavailable) _openKeychainAvailable = false;
+      _openKeychainError = switch (error.code) {
+        OpenKeychainSshAuthException.unsupportedCode ||
+        OpenKeychainSshAuthException.unavailableCode =>
+          l10n.openKeychainUnavailable,
+        OpenKeychainSshAuthException.cancelledCode =>
+          l10n.openKeychainCancelled,
+        OpenKeychainSshAuthException.badArgumentsCode =>
+          l10n.openKeychainInvalidKey,
+        OpenKeychainSshAuthException.openKeychainErrorCode =>
+          l10n.openKeychainKeyError,
+        OpenKeychainSshAuthException.userInteractionFailedCode =>
+          l10n.openKeychainPromptError,
+        OpenKeychainSshAuthException.malformedResponseCode =>
+          l10n.openKeychainInvalidResponse,
+        _ => l10n.openKeychainFailed,
+      };
+    });
   }
 
   void _adoptStubFromPrivateKeyField() {
@@ -873,6 +972,19 @@ class _HostFormPageState extends State<HostFormPage> {
       return;
     }
 
+    final openKeychainKey = _authMethod == SshAuthMethod.openKeychain
+        ? _openKeychainKey
+        : null;
+    if (_authMethod == SshAuthMethod.openKeychain &&
+        (openKeychainKey == null || openKeychainKey.keyId.trim().isEmpty)) {
+      _showSnack(
+        _openKeychainAvailable
+            ? context.l10n.openKeychainRequired
+            : _openKeychainError ?? context.l10n.openKeychainUnavailable,
+      );
+      return;
+    }
+
     if (_tagController.text.trim().isNotEmpty) {
       _addTag(_tagController.text);
     }
@@ -903,9 +1015,8 @@ class _HostFormPageState extends State<HostFormPage> {
       port: int.parse(_portController.text),
       username: _usernameController.text.trim(),
       authMethod: _authMethod,
-      // Key hosts may keep an optional password for servers that demand
-      // one after the key (AuthenticationMethods publickey,password).
-      password: _authMethod == SshAuthMethod.password || _usesKeyAuth
+      // Private and FIDO keys can be followed by a second password prompt.
+      password: _authMethod == SshAuthMethod.password || _allowsPasswordAfterKey
           ? _passwordController.text
           : '',
       privateKey: _authMethod == SshAuthMethod.privateKey
@@ -925,7 +1036,11 @@ class _HostFormPageState extends State<HostFormPage> {
           ? List<HardwareKeyEntry>.unmodifiable(_hardwareKeys)
           : const [],
       externalAuthOfferKey: _externalAuthOfferKey,
-      forwardAgent: _usesKeyAuth && _forwardAgent,
+      openKeychainKeyId: openKeychainKey?.keyId ?? '',
+      openKeychainKeyDescription: openKeychainKey?.description ?? '',
+      openKeychainSshPublicKey: openKeychainKey?.sshPublicKey ?? '',
+      forwardAgent:
+          (_allowsPasswordAfterKey || openKeychainKey != null) && _forwardAgent,
       tags: _tags,
       connectionTimeoutSeconds: int.parse(_timeoutController.text),
       useMosh: _useMosh,

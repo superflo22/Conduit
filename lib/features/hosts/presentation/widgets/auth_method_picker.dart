@@ -45,6 +45,14 @@ class AuthMethodPicker extends StatelessWidget {
           onChanged: onChanged,
         ),
         _AuthMethodTile(
+          value: SshAuthMethod.openKeychain,
+          groupValue: value,
+          icon: Icons.security_rounded,
+          title: context.l10n.authOpenKeychain,
+          subtitle: context.l10n.authOpenKeychainHint,
+          onChanged: onChanged,
+        ),
+        _AuthMethodTile(
           value: SshAuthMethod.external,
           groupValue: value,
           icon: Icons.link_rounded,
@@ -112,7 +120,7 @@ class _AuthMethodTile extends StatelessWidget {
                     children: [
                       Text(
                         title,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleMedium?.copyWith(
                           color: foreground,

@@ -4,9 +4,12 @@ import 'package:conduit/features/hosts/data/dartssh2_ssh_key_service.dart';
 import 'package:conduit/features/hosts/domain/saved_host.dart';
 import 'package:conduit/features/hosts/domain/saved_hosts_repository.dart';
 import 'package:conduit/features/hosts/domain/ssh_key.dart';
+import 'package:conduit/features/hosts/domain/ssh_target.dart';
 import 'package:conduit/features/hosts/presentation/host_form_page.dart';
 import 'package:conduit/features/hosts/presentation/hosts_controller.dart';
 import 'package:conduit/features/snippets/domain/terminal_snippet.dart';
+import 'package:conduit/features/terminal/data/openkeychain_ssh_auth_service.dart';
+import 'package:conduit/features/terminal/data/ssh_client_factory.dart';
 import 'package:conduit/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +18,28 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/test_doubles.dart';
 
 void main() {
+  Future<void> scrollToFinder(WidgetTester tester, Finder finder) async {
+    final listPosition = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    listPosition.jumpTo(0);
+    await tester.pump();
+    for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
+      listPosition.jumpTo(
+        (listPosition.pixels + 200).clamp(0.0, listPosition.maxScrollExtent),
+      );
+      await tester.pump();
+    }
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
+    await scrollToFinder(tester, finder);
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
   group('SavedHost.isValid', () {
     const base = SavedHost(
       id: 'id',
@@ -114,6 +139,20 @@ void main() {
         isFalse,
       );
     });
+
+    test('OpenKeychain requires a key ID, not a cached SSH public key', () {
+      final selected = base.copyWith(
+        authMethod: SshAuthMethod.openKeychain,
+        password: '',
+        openKeychainKeyId: 'openpgp-key-id',
+      );
+      expect(selected.isValid, isTrue);
+      final cached = selected.copyWith(
+        openKeychainSshPublicKey: 'ssh-ed25519 AAAA',
+      );
+      expect(cached.isValid, isTrue);
+      expect(cached.copyWith(openKeychainKeyId: ' ').isValid, isFalse);
+    });
   });
 
   group('SshBastion', () {
@@ -178,6 +217,14 @@ void main() {
             )
             .isValid,
         isTrue,
+      );
+      expect(
+        base
+            .copyWith(
+              bastion: good.copyWith(authMethod: SshAuthMethod.openKeychain),
+            )
+            .isValid,
+        isFalse,
       );
     });
 
@@ -396,6 +443,42 @@ void main() {
       expect(decoded.bastion?.password, original.bastion?.password);
     });
 
+    test('round-trips an OpenKeychain selection and forwarding preference', () {
+      final original = buildHost('pgp').copyWith(
+        authMethod: SshAuthMethod.openKeychain,
+        password: '',
+        openKeychainKeyId: 'openpgp-key-id',
+        openKeychainKeyDescription: 'Work key',
+        openKeychainSshPublicKey: 'ssh-ed25519 AAAA work@example',
+        forwardAgent: true,
+      );
+
+      final decoded = SavedHost.fromJson(original.toJson());
+      expect(decoded.authMethod, SshAuthMethod.openKeychain);
+      expect(decoded.openKeychainKeyId, original.openKeychainKeyId);
+      expect(
+        decoded.openKeychainKeyDescription,
+        original.openKeychainKeyDescription,
+      );
+      expect(
+        decoded.openKeychainSshPublicKey,
+        original.openKeychainSshPublicKey,
+      );
+      expect(decoded.forwardAgent, isTrue);
+    });
+
+    test('ignores malformed OpenKeychain metadata in older hosts', () {
+      final decoded = SavedHost.fromJson({
+        ...buildHost('legacy').toJson(),
+        'openKeychainKeyId': 123,
+        'openKeychainKeyDescription': false,
+        'openKeychainSshPublicKey': ['ssh-ed25519 AAAA'],
+      });
+      expect(decoded.openKeychainKeyId, isEmpty);
+      expect(decoded.openKeychainKeyDescription, isEmpty);
+      expect(decoded.openKeychainSshPublicKey, isEmpty);
+    });
+
     test('hosts without a bastion decode to null', () {
       final decoded = SavedHost.fromJson(const {
         'id': 'id',
@@ -411,6 +494,9 @@ void main() {
       expect(decoded.sftpOnly, isFalse);
       expect(decoded.sftpStartDirectory, isEmpty);
       expect(decoded.hasBastion, isFalse);
+      expect(decoded.openKeychainKeyId, isEmpty);
+      expect(decoded.openKeychainKeyDescription, isEmpty);
+      expect(decoded.openKeychainSshPublicKey, isEmpty);
     });
 
     test('missing or corrupt upload settings load as defaults', () {
@@ -1036,27 +1122,15 @@ void main() {
       );
     });
 
-    testWidgets('selects a saved machine as the bastion', (tester) async {
-      Future<void> tapAfterScroll(Finder finder) async {
-        final position =
-            ((find.byType(Scrollable).evaluate().first as StatefulElement).state
-                    as ScrollableState)
-                .position;
-        position.jumpTo(0);
-        await tester.pump();
-        for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
-          position.jumpTo(
-            (position.pixels + 200).clamp(0.0, position.maxScrollExtent),
-          );
-          await tester.pump();
-        }
-        await tester.ensureVisible(finder);
-        await tester.pumpAndSettle();
-        await tester.tap(finder);
-        await tester.pumpAndSettle();
-      }
-
-      final jump = buildHost('jump').copyWith(name: 'Jump Box');
+    testWidgets('uses OpenKeychain on a saved bastion but not an inline one', (
+      tester,
+    ) async {
+      final jump = buildHost('jump').copyWith(
+        name: 'Jump Box',
+        authMethod: SshAuthMethod.openKeychain,
+        password: '',
+        openKeychainKeyId: 'jump-key',
+      );
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1078,56 +1152,282 @@ void main() {
         'root',
       );
 
-      await tapAfterScroll(find.text('Connect through a bastion'));
+      await scrollToAndTap(tester, find.text('Connect through a bastion'));
       expect(find.text('Bastion source'), findsOneWidget);
 
-      await tapAfterScroll(find.text('Manual configuration'));
+      final manualAuth = tester.widget<DropdownButton<SshAuthMethod>>(
+        find.byType(DropdownButton<SshAuthMethod>),
+      );
+      expect(
+        manualAuth.items!.map((item) => item.value),
+        isNot(contains(SshAuthMethod.openKeychain)),
+      );
+
+      await scrollToAndTap(tester, find.text('Manual configuration'));
       await tester.tap(find.text('Jump Box').last);
       await tester.pumpAndSettle();
 
       expect(find.text('Jump Box'), findsWidgets);
       expect(find.text('Bastion host or IP'), findsNothing);
       expect(find.textContaining('Uses this machine'), findsOneWidget);
+      expect(find.textContaining('settings (OpenKeychain'), findsOneWidget);
+    });
+  });
+
+  group('HostFormPage OpenKeychain auth', () {
+    late Future<SavedHost?> result;
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final existing = buildHost('pgp').copyWith(
+      authMethod: SshAuthMethod.openKeychain,
+      password: '',
+      openKeychainKeyId: 'old-key-id',
+      openKeychainKeyDescription: 'Work key',
+      openKeychainSshPublicKey: 'ssh-ed25519 AAAA work@example',
+      forwardAgent: true,
+    );
+
+    Future<void> openForm(
+      WidgetTester tester,
+      FakeOpenKeychainSshAuthService service, {
+      SavedHost? host,
+      Locale locale = const Locale('en'),
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      result = tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push<SavedHost>(
+            MaterialPageRoute(
+              builder: (_) => HostFormPage(
+                host: host,
+                initialTarget: const SshTarget(host: 'openpgp.example.com'),
+                openKeychainSshAuthService: service,
+              ),
+            ),
+          );
+      await tester.pumpAndSettle();
+    }
+
+    Future<SavedHost> saveForm(WidgetTester tester, String label) async {
+      await scrollToAndTap(tester, find.text(label));
+      expect(find.byType(HostFormPage), findsNothing);
+      return (await result)!;
+    }
+
+    for (final locale in [const Locale('en'), const Locale('zh')]) {
+      testWidgets(
+        'selects a key and opts into forwarding in ${locale.languageCode}',
+        (tester) async {
+          final strings = lookupAppLocalizations(locale);
+          final service = FakeOpenKeychainSshAuthService();
+          await openForm(tester, service, locale: locale);
+          await tester.enterText(
+            find.widgetWithText(TextFormField, strings.labelPassword),
+            'not-an-openpgp-credential',
+          );
+          await scrollToAndTap(tester, find.text(strings.authOpenKeychain));
+          expect(find.text(strings.authHardwareKeyHint), findsOneWidget);
+          expect(find.text(strings.authOpenKeychainHint), findsOneWidget);
+          expect(find.text(strings.hostFormPasswordAfterKey), findsNothing);
+          await scrollToAndTap(tester, find.text(strings.openKeychainSelect));
+          expect(find.text(service.selectedKey.description), findsOneWidget);
+          expect(
+            find.text(strings.openKeychainPublicKeyOnConnect),
+            findsOneWidget,
+          );
+          final forward = find.widgetWithText(
+            SwitchListTile,
+            strings.hostFormForwardAgent,
+          );
+          expect(tester.widget<SwitchListTile>(forward).value, isFalse);
+          await scrollToAndTap(tester, forward);
+          final saved = await saveForm(tester, strings.hostFormAdd);
+          expect(saved.authMethod, SshAuthMethod.openKeychain);
+          expect(saved.forwardAgent, isTrue);
+          expect(saved.openKeychainKeyId, service.selectedKey.keyId);
+          expect(
+            saved.openKeychainKeyDescription,
+            service.selectedKey.description,
+          );
+          expect(saved.openKeychainSshPublicKey, isEmpty);
+          expect(saved.password, isEmpty);
+          expect(saved.privateKey, isEmpty);
+          expect(saved.passphrase, isEmpty);
+          expect(saved.hardwareKeys, isEmpty);
+          expect(saved.keyIds, isEmpty);
+          expect(service.selectKeyCalls, 1);
+          expect(service.getSshPublicKeyCalls, 0);
+          expect(service.signCalls, 0);
+        },
+      );
+    }
+
+    testWidgets(
+      'a completed selection saves the OpenKeychain identity used for signing',
+      (tester) async {
+        final selection = Completer<OpenKeychainSshKeySelection>();
+        const keyType = 'ecdsa-sha2-nistp384';
+        final signature = Uint8List.fromList([
+          0,
+          0,
+          0,
+          keyType.length,
+          ...keyType.codeUnits,
+          0,
+          0,
+          0,
+          4,
+          9,
+          8,
+          7,
+          6,
+        ]);
+        final service = FakeOpenKeychainSshAuthService(
+          selectKeyCompleter: selection,
+          sshPublicKey:
+              'ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYA== openpgp:0x0D1369B6',
+          signature: signature,
+        );
+        await openForm(tester, service);
+        await scrollToAndTap(tester, find.text(l10n.authOpenKeychain));
+        final select = find.text(l10n.openKeychainSelect);
+        await scrollToFinder(tester, select);
+        await tester.tap(select);
+        await tester.pump();
+        final password = find.text(l10n.labelPassword).first;
+        await tester.ensureVisible(password);
+        await tester.pump();
+        await tester.tap(password);
+        await tester.pump();
+        selection.complete(
+          const OpenKeychainSshKeySelection(
+            keyId: '0x0D1369B6',
+            description: 'OpenPGP 0x0D1369B6',
+          ),
+        );
+        await tester.pumpAndSettle();
+        final saved = await saveForm(tester, l10n.hostFormAdd);
+        expect(saved.authMethod, SshAuthMethod.openKeychain);
+        expect(saved.forwardAgent, isFalse);
+        expect(saved.openKeychainKeyId, '0x0D1369B6');
+        expect(saved.openKeychainSshPublicKey, isEmpty);
+        expect(service.getSshPublicKeyCalls, 0);
+
+        final factory = SshClientFactory(
+          NoopVerifier(),
+          openKeychainSshAuthService: service,
+        );
+        final identity = (await factory.identitiesForTesting(saved))!.single;
+        expect(service.getSshPublicKeyCalls, 1);
+        expect(service.lastPublicKeyRequestKeyId, '0x0D1369B6');
+        expect(service.signCalls, 0);
+        final challenge = Uint8List.fromList([0, 1, 2, 250, 255]);
+        final signed = await identity.signAsync(challenge);
+        expect(service.lastSignedKeyId, '0x0D1369B6');
+        expect(service.lastChallenge, orderedEquals(challenge));
+        expect(service.lastHashAlgorithm, OpenKeychainSshHashAlgorithm.sha384);
+        expect(signed.encode(), orderedEquals(signature));
+      },
+    );
+
+    testWidgets(
+      'editing keeps the old selection after cancellation and allows replacement',
+      (tester) async {
+        final service = FakeOpenKeychainSshAuthService(
+          selectFailure: const OpenKeychainSshAuthException(
+            code: OpenKeychainSshAuthException.cancelledCode,
+            message: 'native error',
+          ),
+        );
+        await openForm(tester, service, host: existing);
+        expect(find.text('Work key'), findsOneWidget);
+        expect(find.text('Ed25519'), findsOneWidget);
+        expect(find.text('work@example'), findsOneWidget);
+        expect(find.text(existing.openKeychainSshPublicKey), findsOneWidget);
+        final change = find.text(l10n.openKeychainChange);
+        await scrollToAndTap(tester, change);
+        expect(find.text(l10n.openKeychainCancelled), findsOneWidget);
+        expect(find.text('Work key'), findsOneWidget);
+        service.selectFailure = null;
+        await scrollToAndTap(tester, change);
+        expect(find.text(l10n.openKeychainCancelled), findsNothing);
+        expect(find.text('Work key'), findsNothing);
+        final saved = await saveForm(tester, l10n.hostFormSave);
+        expect(saved.openKeychainKeyId, service.selectedKey.keyId);
+        expect(
+          saved.openKeychainKeyDescription,
+          service.selectedKey.description,
+        );
+        expect(saved.openKeychainSshPublicKey, isEmpty);
+        expect(saved.forwardAgent, isTrue);
+      },
+    );
+
+    testWidgets(
+      'clearing a selection blocks save until another key is chosen',
+      (tester) async {
+        final service = FakeOpenKeychainSshAuthService(
+          selectedKey: const OpenKeychainSshKeySelection(
+            keyId: 'new-id',
+            description: 'New key',
+            sshPublicKey: 'ssh-rsa AAAA new@example',
+          ),
+        );
+        await openForm(tester, service, host: existing);
+        await scrollToAndTap(tester, find.text(l10n.actionClear));
+        expect(find.text('Work key'), findsNothing);
+        await scrollToAndTap(tester, find.text(l10n.hostFormSave));
+        expect(find.text(l10n.openKeychainRequired), findsOneWidget);
+        await scrollToAndTap(tester, find.text(l10n.openKeychainSelect));
+        final saved = await saveForm(tester, l10n.hostFormSave);
+        expect(
+          saved.openKeychainSshPublicKey,
+          service.selectedKey.sshPublicKey,
+        );
+        expect(service.getSshPublicKeyCalls, 0);
+      },
+    );
+
+    testWidgets(
+      'unavailable OpenKeychain explains how to enable it and blocks empty saves',
+      (tester) async {
+        final service = FakeOpenKeychainSshAuthService(available: false);
+        await openForm(tester, service);
+        await scrollToAndTap(tester, find.text(l10n.authOpenKeychain));
+        expect(find.text(l10n.openKeychainUnavailable), findsOneWidget);
+        final select = find.ancestor(
+          of: find.text(l10n.openKeychainSelect),
+          matching: find.bySubtype<OutlinedButton>(),
+        );
+        expect(tester.widget<OutlinedButton>(select).onPressed, isNull);
+        await scrollToAndTap(tester, find.text(l10n.hostFormAdd));
+        expect(find.byType(HostFormPage), findsOneWidget);
+        expect(find.text(l10n.openKeychainUnavailable), findsWidgets);
+      },
+    );
+
+    testWidgets('switching away drops OpenKeychain metadata and forwarding', (
+      tester,
+    ) async {
+      await openForm(tester, FakeOpenKeychainSshAuthService(), host: existing);
+      await scrollToAndTap(tester, find.text(l10n.authExternal));
+      final saved = await saveForm(tester, l10n.hostFormSave);
+      expect(saved.authMethod, SshAuthMethod.external);
+      expect(saved.openKeychainKeyId, isEmpty);
+      expect(saved.openKeychainKeyDescription, isEmpty);
+      expect(saved.openKeychainSshPublicKey, isEmpty);
+      expect(saved.forwardAgent, isFalse);
     });
   });
 
   group('HostFormPage hardware keys', () {
-    Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
-      final listPosition =
-          ((find.byType(Scrollable).evaluate().first as StatefulElement).state
-                  as ScrollableState)
-              .position;
-      listPosition.jumpTo(0);
-      await tester.pump();
-      for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
-        listPosition.jumpTo(
-          (listPosition.pixels + 200).clamp(0.0, listPosition.maxScrollExtent),
-        );
-        await tester.pump();
-      }
-      await tester.ensureVisible(finder);
-      await tester.pumpAndSettle();
-      await tester.tap(finder);
-      await tester.pumpAndSettle();
-    }
-
-    Future<void> scrollToFinder(WidgetTester tester, Finder finder) async {
-      final listPosition =
-          ((find.byType(Scrollable).evaluate().first as StatefulElement).state
-                  as ScrollableState)
-              .position;
-      listPosition.jumpTo(0);
-      await tester.pump();
-      for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
-        listPosition.jumpTo(
-          (listPosition.pixels + 200).clamp(0.0, listPosition.maxScrollExtent),
-        );
-        await tester.pump();
-      }
-      await tester.ensureVisible(finder);
-      await tester.pumpAndSettle();
-    }
-
     void mockClipboard(WidgetTester tester, String text) {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
